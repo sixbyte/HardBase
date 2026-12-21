@@ -1,0 +1,88 @@
+# SecureOS: Docker 単体で Web + DB を動かす硬化済み構成の例。
+# 全サービス共通: 非root / 読み取り専用ルート / capabilities 全削除 / no-new-privileges /
+# 書き込みは tmpfs(noexec) と永続ボリュームだけ / リソース上限あり。
+name: secureos
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+    # seccomp を独自プロファイルにする場合（policies/seccomp/ で生成したもの）:
+    # - seccomp=../policies/seccomp/<service>.json
+  pids_limit: 256
+  ulimits:
+    nofile: { soft: 4096, hard: 8192 }
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *hardening
+    image: ${REGISTRY:-secureos}/web-go:${TAG:-dev}
+    user: "65532:65532"
+    ports: ["127.0.0.1:8080:8080"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    mem_limit: 128m
+    cpus: 1.0
+    networks: [frontend, backend]
+    depends_on:
+      db: { condition: service_healthy }
+
+  # 初回のみ: 公式イメージ（シェルあり）で DB を初期化して終了する。常駐はしない。
+  db-init:
+    image: postgres:17-trixie
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+      - /var/run/postgresql:rw,noexec,nosuid,nodev
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    secrets: [pg_password]
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        if [ -s "$$PGDATA/PG_VERSION" ]; then echo "already initialized"; exit 0; fi
+        initdb -D "$$PGDATA" -U postgres --pwfile=/run/secrets/pg_password \
+               --auth-local=scram-sha-256 --auth-host=scram-sha-256 \
+               --locale=C.UTF-8 --encoding=UTF8 --data-checksums
+        echo "host all all 0.0.0.0/0 scram-sha-256" >> "$$PGDATA/pg_hba.conf"
+    environment:
+      PGDATA: /var/lib/postgresql/data
+    restart: "no"
+
+  db:
+    <<: *hardening
+    image: ${REGISTRY:-secureos}/postgres:${TAG:-dev}
+    user: "999:999"
+    # ホストには公開しない（backend ネットワーク内のみ）
+    expose: ["5432"]
+    shm_size: 128m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    mem_limit: 1g
+    cpus: 2.0
+    networks: [backend]
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+
+networks:
+  frontend: {}
+  backend:
+    internal: true   # DB 側から外部へは出られない
+
+volumes:
+  db-data: {}
+
+secrets:
+  pg_password:
+    file: ./secrets/pg_password.txt
