@@ -1,18 +1,30 @@
 # syntax=docker/dockerfile:1.7
-# DB サービスの例: PostgreSQL サーバーだけを base-glibc に載せた distroless イメージ。
-# シェルが無いため initdb はこのイメージでは行わない（compose/ の db-init を参照）。
+# DB の例: PostgreSQL サーバーだけを最小OS(base-glibc)に載せた distroless イメージ。
+# シェルが無いため initdb はこのイメージでは行わない（compose.yaml の db-init を参照）。
 # JIT(LLVM) は依存が巨大なので含めない（jit=off で起動する）。
+# 名前付きコンテキスト: base = base-glibc イメージ, tools = images/tools
 ARG PG_MAJOR=17
 ARG PG_IMAGE=postgres:${PG_MAJOR}-trixie
-ARG BASE_IMAGE=ghcr.io/OWNER/secureos/base-glibc:latest
-FROM ${PG_IMAGE} AS src
-ARG PG_MAJOR
-COPY collect.sh /usr/local/bin/collect.sh
-RUN collect.sh /rootfs ${PG_MAJOR}
 
-FROM ${BASE_IMAGE}
-COPY --from=src /rootfs/ /
-ENV PATH=/usr/lib/postgresql/17/bin PGDATA=/var/lib/postgresql/data
+FROM ${PG_IMAGE} AS build
+ARG PG_MAJOR
+COPY --from=tools collect.sh /usr/local/bin/collect.sh
+COPY prepare.sh /usr/local/bin/prepare.sh
+RUN prepare.sh /rootfs ${PG_MAJOR}
+
+FROM base AS runtime
+COPY --from=build /rootfs/ /
+
+FROM ${PG_IMAGE} AS check
+ARG PG_MAJOR
+COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
+COPY --from=runtime / /target
+RUN harden-check.sh /target /usr/lib/postgresql/${PG_MAJOR}/bin/postgres /usr/lib/postgresql/${PG_MAJOR}/bin/pg_isready > /hardened.txt
+
+FROM runtime
+ARG PG_MAJOR
+COPY --from=check /hardened.txt /etc/secureos/hardened
+ENV PATH=/usr/lib/postgresql/${PG_MAJOR}/bin PGDATA=/var/lib/postgresql/data
 USER 999:999
 EXPOSE 5432
 STOPSIGNAL SIGINT

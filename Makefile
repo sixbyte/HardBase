@@ -1,49 +1,31 @@
-# SecureOS ローカルビルド用。CI も同じターゲットを使う。
+# SecureOS の操作は基本的に `docker compose up -d` だけでよい。
+# このMakefileは CI と、lint / scan などの補助コマンド用。
 REGISTRY ?= secureos
 TAG      ?= dev
-# Debian trixie 系のビルダー。apt に出られない環境では必要パッケージ入りのイメージを指定する
-BUILDER_IMAGE ?= debian:trixie-slim
-DOCKER_BUILD  ?= docker build
-IMAGES := base-static base-glibc web-go postgres
+IMAGES   := base-static base-glibc web-go nginx postgres redis
+export REGISTRY TAG
 
-.PHONY: all build base apps base-static base-glibc web-go postgres lint scan up down clean secrets
+.PHONY: build up down clean lint scan smoke
 
-all: build
-build: base apps
-base: base-static base-glibc
-apps: web-go postgres
+build:            ## 最小OSと全サービスをビルド（硬化チェック込み）
+	docker compose build
+up:               ## ビルドして起動
+	docker compose up -d --build
+down:
+	docker compose down
+clean:            ## 停止してデータ・パスワードのボリュームも削除
+	docker compose down -v
 
-base-static:
-	$(DOCKER_BUILD) --build-arg BUILDER_IMAGE=$(BUILDER_IMAGE) -t $(REGISTRY)/base-static:$(TAG) -f images/base-static/Dockerfile images
-base-glibc:
-	$(DOCKER_BUILD) --build-arg BUILDER_IMAGE=$(BUILDER_IMAGE) -t $(REGISTRY)/base-glibc:$(TAG) -f images/base-glibc/Dockerfile images
-web-go: base-static
-	$(DOCKER_BUILD) --build-arg BASE_IMAGE=$(REGISTRY)/base-static:$(TAG) -t $(REGISTRY)/web-go:$(TAG) images/web-go
-postgres: base-glibc
-	$(DOCKER_BUILD) --build-arg BASE_IMAGE=$(REGISTRY)/base-glibc:$(TAG) -t $(REGISTRY)/postgres:$(TAG) images/postgres
+lint:             ## Dockerfile の静的検査
+	set -e; for f in images/*/Dockerfile templates/*/Dockerfile; do \
+	  echo "hadolint $$f"; docker run --rm -i -v $(CURDIR)/.hadolint.yaml:/.config/hadolint.yaml:ro hadolint/hadolint hadolint - < $$f; done
 
-lint:
-	docker run --rm -i hadolint/hadolint hadolint --ignore DL3008 - < images/base-static/Dockerfile
-	docker run --rm -i hadolint/hadolint hadolint --ignore DL3008 - < images/base-glibc/Dockerfile
-	docker run --rm -i hadolint/hadolint hadolint --ignore DL3008 - < images/web-go/Dockerfile
-	docker run --rm -i hadolint/hadolint hadolint --ignore DL3008 - < images/postgres/Dockerfile
-
-scan:
+scan:             ## HIGH/CRITICAL の脆弱性があれば失敗
 	set -e; for i in $(IMAGES); do \
 	  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
 	    --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(REGISTRY)/$$i:$(TAG); \
 	done
 
-secrets: compose/secrets/pg_password.txt
-compose/secrets/pg_password.txt:
-	mkdir -p compose/secrets
-	head -c 24 /dev/urandom | base64 | tr -d '/+=' > $@
-	chmod 644 $@
-
-up: secrets
-	cd compose && REGISTRY=$(REGISTRY) TAG=$(TAG) docker compose up -d
-down:
-	cd compose && docker compose down
-# ボリューム（DBデータ）も消す
-clean:
-	cd compose && docker compose down -v
+smoke:            ## 起動して応答を確認
+	docker compose up -d --build --wait
+	curl -fsS http://127.0.0.1:8080/ && curl -fsS http://127.0.0.1:8080/nginx-health

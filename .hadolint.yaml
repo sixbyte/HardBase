@@ -1,0 +1,5 @@
+# 名前付きビルドコンテキスト（base / tools）を使うため、FROM base や COPY --from=tools を誤検知する規則を外す
+ignored:
+  - DL3006
+  - DL3022
+  - DL3008

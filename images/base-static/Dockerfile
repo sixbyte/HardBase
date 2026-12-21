@@ -6,7 +6,7 @@ FROM ${BUILDER_IMAGE} AS build
 RUN dpkg -s ca-certificates tzdata >/dev/null 2>&1 || { \
       apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
       && rm -rf /var/lib/apt/lists/*; }
-COPY common-rootfs.sh /usr/local/bin/common-rootfs.sh
+COPY tools/common-rootfs.sh /usr/local/bin/common-rootfs.sh
 RUN common-rootfs.sh /rootfs
 
 FROM scratch
