@@ -1,0 +1,42 @@
+#!/bin/sh
+# Inspects the finished image rootfs ($1) and fails the build if it breaks the hardening rules.
+# On success it prints the result (stored in the image as /etc/secureos/hardened).
+# Usage: harden-check.sh /target [allowed executable ...]
+set -eu
+T="$1"; shift
+fail=0
+err() { echo "HARDEN-CHECK FAIL: $*" >&2; fail=1; }
+
+# 1. No shell, package manager or download / intrusion helper tools
+for b in sh bash dash ash zsh busybox toybox su sudo \
+         apt apt-get dpkg apk yum dnf rpm pip pip3 npm gem \
+         curl wget nc ncat netcat socat telnet ssh scp python python3 perl; do
+  for d in bin sbin usr/bin usr/sbin usr/local/bin usr/local/sbin; do
+    if [ -e "$T/$d/$b" ] || [ -L "$T/$d/$b" ]; then err "forbidden binary: /$d/$b"; fi
+  done
+done
+
+# 2. No setuid / setgid files
+found=$(find "$T" -xdev -type f \( -perm -4000 -o -perm -2000 \) 2>/dev/null | sed "s#^$T##")
+[ -z "$found" ] || err "setuid/setgid files: $found"
+
+# 3. No world-writable files, and no world-writable directories without the sticky bit
+found=$(find "$T" -xdev \( -type d -perm -0002 ! -perm -1000 \) -o \( -type f -perm -0002 \) 2>/dev/null | sed "s#^$T##")
+[ -z "$found" ] || err "world-writable paths: $found"
+
+# 4. Only explicitly allowed executables (when given as arguments)
+if [ "$#" -gt 0 ]; then
+  find "$T" -xdev -type f -perm -0100 ! -name '*.so' ! -name '*.so.*' ! -name 'ld-linux*' 2>/dev/null \
+    | sed "s#^$T##" | sort > /tmp/execs
+  for a in "$@"; do echo "$a"; done | sort > /tmp/allowed
+  extra=$(comm -23 /tmp/execs /tmp/allowed)
+  [ -z "$extra" ] || err "unexpected executables: $extra"
+fi
+
+# 5. No password hashes or /etc/shadow
+if grep -qE '^[^:]+:[^x*!:]' "$T/etc/passwd" 2>/dev/null; then err "password hash in /etc/passwd"; fi
+[ ! -e "$T/etc/shadow" ] || err "/etc/shadow exists"
+
+[ "$fail" -eq 0 ] || exit 1
+echo "secureos-harden-check: passed"
+echo "checks: no-shell no-pkgmgr no-setuid no-world-writable executables-allowlisted"

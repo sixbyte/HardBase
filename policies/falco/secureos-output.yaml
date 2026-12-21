@@ -1,0 +1,7 @@
+# Sends Falco alerts to sentinel, which forwards them to syslog / SIEM
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+http_output:
+  enabled: true
+  url: http://sentinel:2801/falco

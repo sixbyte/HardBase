@@ -1,11 +1,13 @@
-# SecureOS: `docker compose up -d` だけで、最小OSのビルド → アプリのビルド → 硬化チェック →
-# DB初期化 → 起動 までを行う。
+# SecureOS — the OS layer only (no applications).
 #
-#   [nginx :8080] → [web (Go)] → [db (PostgreSQL)]
+#   docker compose up -d
 #
-# 全サービス共通の実行時硬化は x-hardening で一括適用する（非root / 読み取り専用ルート /
-# capabilities 全削除 / no-new-privileges / プロセス数・ログの上限）。
-# 新しいアプリを足すときは templates/ のひな形を参照。
+# builds the minimal OS images and starts the security monitor (sentinel), which
+# writes container start/stop logs and detections to stdout / syslog / a SIEM webhook.
+#
+# Applications: uncomment the blocks in the "Applications" section below (and the matching
+# lines under `networks:` / `volumes:` at the end) to build nginx, PostgreSQL, Redis, or a
+# sample web app as hardened SecureOS images. See README.md for adding your own.
 name: secureos
 
 x-hardening: &hardening
@@ -13,8 +15,6 @@ x-hardening: &hardening
   cap_drop: [ALL]
   security_opt:
     - no-new-privileges:true
-    # サービス別 seccomp を使う場合（policies/seccomp/ に学習結果から生成）:
-    # - seccomp=./policies/seccomp/<service>.json
   pids_limit: 256
   ulimits:
     nofile: { soft: 4096, hard: 8192 }
@@ -28,14 +28,14 @@ x-tmp: &tmp
     - /tmp:rw,noexec,nosuid,nodev,size=64m
 
 x-contexts: &contexts
-  tools: ./images/tools
+  tools: ./os/tools
 
 services:
-  # ---- 最小OS（ビルド専用。コンテナとしては起動しない） ----
+  # ---- Minimal OS images (build only; never run as containers) ----
   base-static:
     image: ${REGISTRY:-secureos}/base-static:${TAG:-dev}
     build:
-      context: ./images
+      context: ./os
       dockerfile: base-static/Dockerfile
       args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}", APT_UPGRADE: "${APT_UPGRADE:-1}" }
     scale: 0
@@ -43,140 +43,229 @@ services:
   base-glibc:
     image: ${REGISTRY:-secureos}/base-glibc:${TAG:-dev}
     build:
-      context: ./images
+      context: ./os
       dockerfile: base-glibc/Dockerfile
       args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}", APT_UPGRADE: "${APT_UPGRADE:-1}" }
     scale: 0
 
-  # ---- アプリ ----
-  nginx:
-    <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/nginx:${TAG:-dev}
-    build:
-      context: ./images/nginx
-      additional_contexts:
-        <<: *contexts
-        base: service:base-glibc
-    ports: ["127.0.0.1:8080:8080"]
-    mem_limit: 128m
-    cpus: 1.0
-    networks: [frontend]
-    depends_on:
-      web: { condition: service_healthy }
-
-  web:
-    <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/web-go:${TAG:-dev}
-    build:
-      context: ./images/web-go
-      additional_contexts:
-        <<: *contexts
-        base: service:base-static
-    mem_limit: 128m
-    cpus: 1.0
-    networks: [frontend, backend]
-    depends_on:
-      db: { condition: service_healthy }
-
-  db:
-    <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/postgres:${TAG:-dev}
-    build:
-      context: ./images/postgres
-      additional_contexts:
-        <<: *contexts
-        base: service:base-glibc
-    expose: ["5432"]   # ホストには公開しない
-    shm_size: 128m
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    mem_limit: 1g
-    cpus: 2.0
-    networks: [backend]
-    depends_on:
-      db-init: { condition: service_completed_successfully }
-
-  redis:
-    <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/redis:${TAG:-dev}
-    build:
-      context: ./images/redis
-      additional_contexts:
-        <<: *contexts
-        base: service:base-glibc
-    expose: ["6379"]
-    volumes:
-      - redis-data:/data
-      - redis-secrets:/secrets:ro
-    mem_limit: 256m
-    cpus: 1.0
-    networks: [backend]
-    depends_on:
-      secrets-init: { condition: service_completed_successfully }
-
-  # ---- 初回セットアップ（終わったら停止する一時コンテナ） ----
-  # DB・Redis のパスワードを生成してサービス別の secrets ボリュームに置く（既にあれば何もしない）
-  secrets-init:
-    image: postgres:17-trixie
+  # ---- Security monitoring ----
+  # sentinel never talks to the Docker socket directly: this proxy only lets
+  # GET requests for events and containers through.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.4.1
     read_only: true
-    network_mode: none
-    cap_drop: [ALL]
-    cap_add: [CHOWN]
-    security_opt: [no-new-privileges:true]
-    volumes:
-      - db-secrets:/secrets/db
-      - redis-secrets:/secrets/redis
-    entrypoint: ["bash", "-ec"]
-    command:
-      - |
-        umask 077
-        gen() { head -c 32 /dev/urandom | base64 | tr -d '/+=\n'; }
-        if [ ! -s /secrets/db/pg_password ]; then
-          gen > /secrets/db/pg_password && chown 999:999 /secrets/db/pg_password
-          echo "generated DB password"
-        fi
-        if [ ! -s /secrets/redis/redis-auth.conf ]; then
-          echo "requirepass $$(gen)" > /secrets/redis/redis-auth.conf
-          chown 999:999 /secrets/redis/redis-auth.conf
-          echo "generated Redis password"
-        fi
-    restart: "no"
-
-  # 公式イメージ（シェルあり）で DB を初期化する。常駐するのは distroless の db だけ
-  db-init:
-    image: postgres:17-trixie
-    user: "999:999"
-    read_only: true
-    network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     tmpfs:
+      - /run:rw,noexec,nosuid,nodev
       - /tmp:rw,noexec,nosuid,nodev
-      - /var/run/postgresql:rw,noexec,nosuid,nodev
-    volumes:
-      - db-data:/var/lib/postgresql/data
-      - db-secrets:/secrets:ro
     environment:
-      PGDATA: /var/lib/postgresql/data
-    entrypoint: ["bash", "-ec"]
-    command:
-      - |
-        if [ -s "$$PGDATA/PG_VERSION" ]; then echo "already initialized"; exit 0; fi
-        initdb -D "$$PGDATA" -U postgres --pwfile=/secrets/pg_password \
-               --auth-local=scram-sha-256 --auth-host=scram-sha-256 \
-               --locale=C.UTF-8 --encoding=UTF8 --data-checksums
-        echo "host all all 0.0.0.0/0 scram-sha-256" >> "$$PGDATA/pg_hba.conf"
+      EVENTS: 1
+      CONTAINERS: 1
+      PING: 1
+      VERSION: 1
+      POST: 0
+      DISABLE_IPV6: 1   # listen on the internal IPv4 network only
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [monitor]
+    restart: unless-stopped
+
+  sentinel:
+    <<: *hardening
+    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
+    build:
+      context: ./os/sentinel
+      additional_contexts:
+        tools: ./os/tools
+        base: service:base-static
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    environment:
+      DOCKER_HOST: tcp://docker-proxy:2375
+      SENTINEL_HOST: ${SENTINEL_HOST:-}
+      # Destinations (empty = stdout only), e.g. udp://10.0.0.5:514, tcp://siem:514, tls://siem:6514
+      SYSLOG_ADDR: ${SYSLOG_ADDR:-}
+      SYSLOG_FACILITY: ${SYSLOG_FACILITY:-local0}
+      # SIEM HTTP ingestion endpoint (optional). WEBHOOK_FORMAT=raw | splunk-hec
+      WEBHOOK_URL: ${WEBHOOK_URL:-}
+      WEBHOOK_AUTH: ${WEBHOOK_AUTH:-}
+      WEBHOOK_FORMAT: ${WEBHOOK_FORMAT:-raw}
+      MIN_SEVERITY: ${MIN_SEVERITY:-info}
+      HEARTBEAT_INTERVAL: ${HEARTBEAT_INTERVAL:-1h}
+      # Images treated as SecureOS-managed (stricter rules apply)
+      SECUREOS_IMAGE_PREFIXES: ${SECUREOS_IMAGE_PREFIXES:-secureos/,ghcr.io/sixbyte/secureos/}
+    mem_limit: 64m
+    cpus: 0.5
+    networks: [monitor, egress]
     depends_on:
-      secrets-init: { condition: service_completed_successfully }
-    restart: "no"
+      docker-proxy: { condition: service_started }
+      log-receiver: { condition: service_started, required: false }
+
+  # Kernel-level detection (optional): `docker compose --profile falco up -d`
+  # Needs privileged for eBPF. Alerts go to sentinel and out to the same destinations.
+  falco:
+    profiles: [falco]
+    image: falcosecurity/falco:0.45.2
+    privileged: true
+    pid: host
+    command: ["falco", "-o", "engine.kind=modern_ebpf"]
+    volumes:
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      - ./policies/falco/secureos_rules.yaml:/etc/falco/rules.d/secureos_rules.yaml:ro
+      - ./policies/falco/secureos-output.yaml:/etc/falco/config.d/secureos-output.yaml:ro
+    networks: [monitor]
+    depends_on: [sentinel]
+    restart: unless-stopped
+
+  # Test receiver for log output (syslog udp/tcp :5514, webhook :8088): `make test-logging`
+  log-receiver:
+    <<: *hardening
+    profiles: [test]
+    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
+    command: ["receive"]
+    healthcheck: { disable: true }
+    networks: [egress]
+
+  # ==== Applications (optional) =============================================
+  # Uncomment a block to build and run that service as a hardened SecureOS image.
+  # Each image is built in 4 stages (build -> minimal OS -> hardening check -> final);
+  # the build fails if the image contains a shell, package manager, setuid file, etc.
+  # Service definitions live in services/<name>/.
+
+  # ---- nginx: static files on / and a reverse proxy to `web` on /app/ ----
+  # Needs: networks `frontend`
+  # nginx:
+  #   <<: [*hardening, *tmp]
+  #   image: ${REGISTRY:-secureos}/nginx:${TAG:-dev}
+  #   build:
+  #     context: ./services/nginx
+  #     additional_contexts:
+  #       <<: *contexts
+  #       base: service:base-glibc
+  #   ports: ["127.0.0.1:8080:8080"]
+  #   mem_limit: 128m
+  #   cpus: 1.0
+  #   networks: [frontend]
+
+  # ---- web: sample Go web app (replace with your own, see templates/) ----
+  # Needs: networks `frontend`, `backend`
+  # web:
+  #   <<: [*hardening, *tmp]
+  #   image: ${REGISTRY:-secureos}/sample-web:${TAG:-dev}
+  #   build:
+  #     context: ./services/sample-web
+  #     additional_contexts:
+  #       <<: *contexts
+  #       base: service:base-static
+  #   mem_limit: 128m
+  #   cpus: 1.0
+  #   networks: [frontend, backend]
+
+  # ---- PostgreSQL 17 (distroless) ----
+  # Needs: blocks `db-init` + `secrets-init`, network `backend`, volumes db-data / db-secrets / redis-secrets
+  # db:
+  #   <<: [*hardening, *tmp]
+  #   image: ${REGISTRY:-secureos}/postgres:${TAG:-dev}
+  #   build:
+  #     context: ./services/postgres
+  #     additional_contexts:
+  #       <<: *contexts
+  #       base: service:base-glibc
+  #   expose: ["5432"]
+  #   shm_size: 128m
+  #   volumes:
+  #     - db-data:/var/lib/postgresql/data
+  #   mem_limit: 1g
+  #   cpus: 2.0
+  #   networks: [backend]
+  #   depends_on:
+  #     db-init: { condition: service_completed_successfully }
+  #
+  # db-init:   # one-shot: runs initdb in the official image (the distroless image has no shell)
+  #   image: postgres:17-trixie
+  #   user: "999:999"
+  #   read_only: true
+  #   network_mode: none
+  #   cap_drop: [ALL]
+  #   security_opt: [no-new-privileges:true]
+  #   tmpfs:
+  #     - /tmp:rw,noexec,nosuid,nodev
+  #     - /var/run/postgresql:rw,noexec,nosuid,nodev
+  #   volumes:
+  #     - db-data:/var/lib/postgresql/data
+  #     - db-secrets:/secrets:ro
+  #   environment:
+  #     PGDATA: /var/lib/postgresql/data
+  #   entrypoint: ["bash", "-ec"]
+  #   command:
+  #     - |
+  #       if [ -s "$$PGDATA/PG_VERSION" ]; then echo "already initialized"; exit 0; fi
+  #       initdb -D "$$PGDATA" -U postgres --pwfile=/secrets/pg_password \
+  #              --auth-local=scram-sha-256 --auth-host=scram-sha-256 \
+  #              --locale=C.UTF-8 --encoding=UTF8 --data-checksums
+  #       echo "host all all 0.0.0.0/0 scram-sha-256" >> "$$PGDATA/pg_hba.conf"
+  #   depends_on:
+  #     secrets-init: { condition: service_completed_successfully }
+  #   restart: "no"
+
+  # ---- Redis 8 (password required, dangerous commands disabled) ----
+  # Needs: block `secrets-init`, network `backend`, volumes redis-data / redis-secrets / db-secrets
+  # redis:
+  #   <<: [*hardening, *tmp]
+  #   image: ${REGISTRY:-secureos}/redis:${TAG:-dev}
+  #   build:
+  #     context: ./services/redis
+  #     additional_contexts:
+  #       <<: *contexts
+  #       base: service:base-glibc
+  #   expose: ["6379"]
+  #   volumes:
+  #     - redis-data:/data
+  #     - redis-secrets:/secrets:ro
+  #   mem_limit: 256m
+  #   cpus: 1.0
+  #   networks: [backend]
+  #   depends_on:
+  #     secrets-init: { condition: service_completed_successfully }
+
+  # ---- secrets-init: generates the PostgreSQL / Redis passwords once (needed by both) ----
+  # secrets-init:
+  #   image: postgres:17-trixie
+  #   read_only: true
+  #   network_mode: none
+  #   cap_drop: [ALL]
+  #   cap_add: [CHOWN]
+  #   security_opt: [no-new-privileges:true]
+  #   volumes:
+  #     - db-secrets:/secrets/db
+  #     - redis-secrets:/secrets/redis
+  #   entrypoint: ["bash", "-ec"]
+  #   command:
+  #     - |
+  #       umask 077
+  #       gen() { head -c 32 /dev/urandom | base64 | tr -d '/+=\n'; }
+  #       if [ ! -s /secrets/db/pg_password ]; then
+  #         gen > /secrets/db/pg_password && chown 999:999 /secrets/db/pg_password
+  #       fi
+  #       if [ ! -s /secrets/redis/redis-auth.conf ]; then
+  #         echo "requirepass $$(gen)" > /secrets/redis/redis-auth.conf
+  #         chown 999:999 /secrets/redis/redis-auth.conf
+  #       fi
+  #   restart: "no"
 
 networks:
-  frontend: {}
-  backend:
-    internal: true   # DB 側から外部へは出られない
+  monitor:
+    internal: true   # docker-proxy is unreachable from outside
+  egress: {}         # sentinel -> syslog / SIEM
+  # frontend: {}                 # nginx, web
+  # backend:                     # web, db, redis
+  #   internal: true             # the data tier cannot reach the outside
 
-volumes:
-  db-data: {}
-  db-secrets: {}
-  redis-data: {}
-  redis-secrets: {}
+# volumes:                       # uncomment together with db / redis
+#   db-data: {}
+#   db-secrets: {}
+#   redis-data: {}
+#   redis-secrets: {}

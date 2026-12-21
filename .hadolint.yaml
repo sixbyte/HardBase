@@ -1,4 +1,4 @@
-# 名前付きビルドコンテキスト（base / tools）を使うため、FROM base や COPY --from=tools を誤検知する規則を外す
+# Named build contexts (base / tools) make these rules misfire on `FROM base` and `COPY --from=tools`
 ignored:
   - DL3006
   - DL3022

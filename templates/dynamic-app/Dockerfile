@@ -1,36 +1,37 @@
 # syntax=docker/dockerfile:1.7
-# ひな形: 動的リンクのアプリや既存ソフト（公式イメージ・apt パッケージ）→ base-glibc に載せる。
-# nginx / postgres / redis はこの形で作っている。images/nginx などを実例として参照。
-# 名前付きコンテキスト: base = base-glibc イメージ, tools = images/tools
-# TODO: 公式イメージ（例 nginx:1.29-trixie）か Debian
+# Template: dynamically linked apps or existing software (official images / apt packages) -> base-glibc.
+# services/nginx, services/postgres and services/redis are built this way; use them as references.
+# Copy to services/<name>/Dockerfile and fill in every TODO.
+# Named contexts: base = base-glibc image, tools = os/tools
+# TODO: an official image (e.g. nginx:1.29-trixie) or plain Debian
 ARG SRC_IMAGE=debian:trixie-slim
 
-# 1) ビルド段階: apt install やコンパイルを自由に行い、必要なものを collect.sh で /rootfs に集める
+# 1) build: apt install or compile freely, then gather what is needed into /rootfs with collect.sh
 FROM ${SRC_IMAGE} AS build
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
-# TODO: 必要なら apt-get install -y --no-install-recommends <パッケージ>
-# TODO: 実行ファイルと設定・データファイルを列挙（依存 .so は自動でコピーされる）
+# TODO: apt-get install -y --no-install-recommends <packages>, if needed
+# TODO: list executables plus config / data files (their .so dependencies are copied automatically)
 RUN collect.sh /rootfs /usr/sbin/TODO-server /etc/TODO
-# TODO: 書き込みが必要なディレクトリを作り、実行ユーザーの所有にする
+# TODO: create directories that must be writable and give them to the runtime user
 RUN mkdir -p /rootfs/data && chown 65532:65532 /rootfs/data
 # COPY app.conf /rootfs/etc/TODO/app.conf
 
-# 2) 実行段階
+# 2) runtime
 FROM base AS runtime
 COPY --from=build /rootfs/ /
 
-# 3) 硬化チェック（シェル入りのイメージで実行）
+# 3) hardening check (runs in an image that has a shell)
 FROM ${SRC_IMAGE} AS check
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
 RUN harden-check.sh /target /usr/sbin/TODO-server > /hardened.txt
 
-# 4) 最終イメージ
+# 4) final image
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# TODO: 既存ソフトのUIDに合わせる場合は passwd も用意
+# TODO: to keep an existing software's UID, also ship a matching /etc/passwd (see services/postgres/prepare.sh)
 USER 65532:65532
 # TODO
 EXPOSE 8080
-# TODO: フォアグラウンドで動くオプションを付ける
+# TODO: run in the foreground
 ENTRYPOINT ["/usr/sbin/TODO-server"]

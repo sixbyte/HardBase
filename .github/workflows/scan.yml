@@ -1,10 +1,10 @@
 name: daily-scan
 
-# 公開中のイメージを毎日スキャンする。修正版のある HIGH / CRITICAL が見つかったら、
-# images ワークフローを起動して再ビルドし、Issue で知らせる。
+# Scans the published images daily. When a fixable HIGH / CRITICAL vulnerability is found,
+# it triggers the images workflow to rebuild and opens an issue.
 on:
   schedule:
-    - cron: "0 21 * * *"   # 毎日 06:00 JST
+    - cron: "0 21 * * *"   # daily 06:00 JST
   workflow_dispatch: {}
 
 permissions:
@@ -22,11 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [base-static, base-glibc, web-go, nginx, postgres, redis]
+        image: [base-static, base-glibc, sentinel, sample-web, nginx, postgres, redis]
     steps:
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
-      # 見つかったらこのジョブを失敗させる（rebuild ジョブの起動条件になる）
+      # Fails this job on findings (which triggers the rebuild job)
       - name: Trivy
         run: |
           docker run --rm -v "$HOME/.docker:/root/.docker:ro" aquasec/trivy:latest image \
@@ -54,7 +54,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh issue create --repo "${{ github.repository }}" \
-            --title "脆弱性検出（修正版あり）: $(date -u +%Y-%m-%d)" \
-            --body "毎日のスキャンで修正版のある HIGH/CRITICAL の脆弱性が見つかったため、再ビルドを起動しました。詳細: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            --title "Fixable vulnerabilities found: $(date -u +%Y-%m-%d)" \
+            --body "The daily scan found fixable HIGH/CRITICAL vulnerabilities, so a rebuild was triggered. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          再ビルド後も残る場合は、上流（Debian / 公式イメージ）の修正待ちか、メジャー版の更新が必要です。"
+          If they remain after the rebuild, wait for the upstream fix (Debian / official images) or move to a newer major version."

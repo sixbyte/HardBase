@@ -1,31 +1,40 @@
-# SecureOS の操作は基本的に `docker compose up -d` だけでよい。
-# このMakefileは CI と、lint / scan などの補助コマンド用。
+# Helper targets for CI and day-to-day checks. Users normally only need `docker compose up -d`.
 REGISTRY ?= secureos
 TAG      ?= dev
-IMAGES   := base-static base-glibc web-go nginx postgres redis
+EXAMPLE  ?= examples/full-stack
+OS_IMAGES      := base-static base-glibc sentinel
+EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down clean lint scan smoke
+.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging
 
-build:            ## 最小OSと全サービスをビルド（硬化チェック込み）
+build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
-up:               ## ビルドして起動
+up:               ## Build and start the OS layer (sentinel monitoring)
 	docker compose up -d --build
 down:
 	docker compose down
-clean:            ## 停止してデータ・パスワードのボリュームも削除
-	docker compose down -v
 
-lint:             ## Dockerfile の静的検査
-	set -e; for f in images/*/Dockerfile templates/*/Dockerfile; do \
+example-up:       ## Build and start the full-stack example (nginx, web, PostgreSQL, Redis)
+	cd $(EXAMPLE) && docker compose up -d --build
+example-down:
+	cd $(EXAMPLE) && docker compose down
+example-clean:    ## Stop the example and delete its data and password volumes
+	cd $(EXAMPLE) && docker compose --profile test down -v
+
+lint:             ## Static checks for every Dockerfile
+	set -e; for f in os/*/Dockerfile services/*/Dockerfile templates/*/Dockerfile; do \
 	  echo "hadolint $$f"; docker run --rm -i -v $(CURDIR)/.hadolint.yaml:/.config/hadolint.yaml:ro hadolint/hadolint hadolint - < $$f; done
 
-scan:             ## HIGH/CRITICAL の脆弱性があれば失敗
-	set -e; for i in $(IMAGES); do \
+scan:             ## Fail on fixable HIGH/CRITICAL vulnerabilities
+	set -e; for i in $(OS_IMAGES) $(EXAMPLE_IMAGES); do \
 	  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
 	    --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(REGISTRY)/$$i:$(TAG); \
 	done
 
-smoke:            ## 起動して応答を確認
-	docker compose up -d --build --wait
-	curl -fsS http://127.0.0.1:8080/ && curl -fsS http://127.0.0.1:8080/nginx-health
+smoke:            ## Start the example and check that it answers
+	cd $(EXAMPLE) && docker compose up -d --build --wait
+	curl -fsS http://127.0.0.1:8080/ && curl -fsS http://127.0.0.1:8080/app/ && curl -fsS http://127.0.0.1:8080/nginx-health
+
+test-logging:     ## Check that start/stop and detection logs reach syslog and the webhook
+	$(EXAMPLE)/test-logging.sh

@@ -1,8 +1,9 @@
 # policies/
 
-検知・制限ポリシーを置く場所（設計書「検知層」参照）。
+Detection and restriction policies (see "Detection layer" in the design doc).
 
-- `profiles/` … ワークロードごとの許可パターン `WorkloadProfile`（学習で生成し、PRでレビュー）
-- `seccomp/` … サービス別 seccomp プロファイル（学習結果から生成）。compose の `security_opt` で指定する
+- `falco/` — Falco rules for SecureOS (`secureos_rules.yaml`) and the output config that sends alerts to sentinel. Enabled with `docker compose --profile falco up -d`. Add the executables of every new service to `secureos_allowed_binaries`.
+- `seccomp/` — per-service seccomp profiles generated from learning (planned). Reference them with `security_opt` in compose.
+- `profiles/` — per-workload allow-list `WorkloadProfile` (planned).
 
-現時点では Docker 既定の seccomp プロファイルを使用している。
+Until per-service seccomp profiles exist, Docker's default seccomp profile is used.

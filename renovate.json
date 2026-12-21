@@ -4,7 +4,7 @@
     "config:recommended",
     ":timezone(Asia/Tokyo)"
   ],
-  "description": "Go・公式イメージ・GitHub Actions の新版を検知して更新PRを作る。マイナー/パッチは週1回まとめる。",
+  "description": "Opens update PRs for Go, official images and GitHub Actions. Minor/patch updates are grouped weekly.",
   "schedule": [
     "before 9am on monday"
   ],
@@ -13,14 +13,14 @@
   ],
   "packageRules": [
     {
-      "description": "GitHub Actions はコミットSHAで固定する",
+      "description": "Pin GitHub Actions to commit SHAs",
       "matchManagers": [
         "github-actions"
       ],
       "pinDigests": true
     },
     {
-      "description": "マイナー・パッチ更新は1つのPRにまとめる",
+      "description": "Group minor and patch updates into one PR",
       "matchUpdateTypes": [
         "minor",
         "patch",
@@ -30,7 +30,7 @@
       "groupName": "minor and patch updates"
     },
     {
-      "description": "DB のメジャー版更新はデータ移行が必要なので個別PRにし、自動マージしない",
+      "description": "Database major upgrades need data migration: separate PRs, never automerged",
       "matchPackageNames": [
         "postgres",
         "redis"

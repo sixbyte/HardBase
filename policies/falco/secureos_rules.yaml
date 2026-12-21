@@ -1,0 +1,89 @@
+# Falco rules for SecureOS
+# SecureOS images contain nothing but explicitly allowed executables, so any other
+# execution, unexpected write or connection is almost certainly an attack or a misconfiguration.
+# When you add a service, add its executables to secureos_allowed_binaries.
+
+- macro: secureos_container
+  condition: >
+    container.image.repository startswith "secureos/" or
+    container.image.repository contains "/secureos/"
+
+- list: secureos_allowed_binaries
+  items: [
+    /app/web, /app/healthcheck, /app/sentinel,
+    /usr/sbin/nginx,
+    /usr/lib/postgresql/17/bin/postgres, /usr/lib/postgresql/17/bin/pg_isready,
+    /usr/local/bin/redis-server
+  ]
+
+# Paths where writes are allowed (tmpfs and data volumes)
+- macro: secureos_writable_path
+  condition: >
+    fd.name startswith "/tmp/" or
+    fd.name startswith "/var/lib/postgresql/data/" or
+    fd.name startswith "/data/" or
+    fd.name startswith "/dev/" or
+    fd.name startswith "/proc/self/"
+
+- rule: SecureOS Unexpected Process
+  desc: An executable outside the allow list started in a SecureOS container (e.g. post-exploitation tooling)
+  condition: spawned_process and secureos_container and not proc.exepath in (secureos_allowed_binaries)
+  output: >
+    Unexpected process in SecureOS container (exe=%proc.exepath cmdline=%proc.cmdline parent=%proc.pname
+    user=%user.name container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: CRITICAL
+  tags: [secureos, process, mitre_execution]
+
+- rule: SecureOS Fileless Or Tmp Execution
+  desc: Execution from /tmp, /dev/shm or memory (memfd)
+  condition: >
+    spawned_process and secureos_container and
+    (proc.exepath startswith "/tmp/" or proc.exepath startswith "/dev/shm/" or proc.is_exe_from_memfd = true)
+  output: >
+    Fileless or temp-dir execution in SecureOS container (exe=%proc.exepath cmdline=%proc.cmdline
+    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: CRITICAL
+  tags: [secureos, process, mitre_defense_evasion]
+
+- rule: SecureOS Unexpected File Write
+  desc: Write to a path that is not meant to be writable
+  condition: open_write and secureos_container and not secureos_writable_path
+  output: >
+    Unexpected file write in SecureOS container (file=%fd.name exe=%proc.exepath
+    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: ERROR
+  tags: [secureos, filesystem, mitre_persistence]
+
+- rule: SecureOS Sensitive File Read
+  desc: Read of credentials or another process environment
+  condition: >
+    open_read and secureos_container and
+    (fd.name startswith "/var/run/secrets/kubernetes.io/" or
+     (fd.name startswith "/proc/" and fd.name endswith "/environ" and not fd.name startswith "/proc/self/"))
+  output: >
+    Sensitive file read in SecureOS container (file=%fd.name exe=%proc.exepath
+    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: ERROR
+  tags: [secureos, filesystem, mitre_credential_access]
+
+- rule: SecureOS Privileged Syscall
+  desc: Syscalls used for container escape or tampering with other processes
+  condition: >
+    evt.type in (ptrace, setns, unshare, mount, init_module, finit_module, bpf) and secureos_container
+  output: >
+    Privileged syscall in SecureOS container (syscall=%evt.type exe=%proc.exepath
+    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: CRITICAL
+  tags: [secureos, syscall, mitre_privilege_escalation]
+
+- rule: SecureOS Outbound From Datastore
+  desc: Outbound connection from a database or Redis (possible exfiltration or C2)
+  condition: >
+    outbound and secureos_container and
+    (container.image.repository endswith "/postgres" or container.image.repository endswith "/redis") and
+    not fd.snet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+  output: >
+    Outbound connection from SecureOS datastore (dest=%fd.sip:%fd.sport exe=%proc.exepath
+    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
+  priority: CRITICAL
+  tags: [secureos, network, mitre_exfiltration]
