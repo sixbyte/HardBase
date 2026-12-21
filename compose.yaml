@@ -37,7 +37,7 @@ services:
     build:
       context: ./images
       dockerfile: base-static/Dockerfile
-      args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}" }
+      args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}", APT_UPGRADE: "${APT_UPGRADE:-1}" }
     scale: 0
 
   base-glibc:
@@ -45,7 +45,7 @@ services:
     build:
       context: ./images
       dockerfile: base-glibc/Dockerfile
-      args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}" }
+      args: { BUILDER_IMAGE: "${BUILDER_IMAGE:-debian:trixie-slim}", APT_UPGRADE: "${APT_UPGRADE:-1}" }
     scale: 0
 
   # ---- アプリ ----

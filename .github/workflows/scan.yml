@@ -1,0 +1,60 @@
+name: daily-scan
+
+# 公開中のイメージを毎日スキャンする。修正版のある HIGH / CRITICAL が見つかったら、
+# images ワークフローを起動して再ビルドし、Issue で知らせる。
+on:
+  schedule:
+    - cron: "0 21 * * *"   # 毎日 06:00 JST
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: read
+  actions: write
+  issues: write
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}/secureos
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [base-static, base-glibc, web-go, nginx, postgres, redis]
+    steps:
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      # 見つかったらこのジョブを失敗させる（rebuild ジョブの起動条件になる）
+      - name: Trivy
+        run: |
+          docker run --rm -v "$HOME/.docker:/root/.docker:ro" aquasec/trivy:latest image \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            --format table "${REGISTRY}/${{ matrix.image }}:latest" | tee report.txt
+      - name: Summary
+        if: failure()
+        run: |
+          {
+            echo "### ${{ matrix.image }}"
+            echo '```'
+            tail -n 80 report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  rebuild:
+    needs: scan
+    if: always() && needs.scan.result == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger rebuild
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run images.yml --repo "${{ github.repository }}" --ref main
+      - name: Open issue
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh issue create --repo "${{ github.repository }}" \
+            --title "脆弱性検出（修正版あり）: $(date -u +%Y-%m-%d)" \
+            --body "毎日のスキャンで修正版のある HIGH/CRITICAL の脆弱性が見つかったため、再ビルドを起動しました。詳細: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          再ビルド後も残る場合は、上流（Debian / 公式イメージ）の修正待ちか、メジャー版の更新が必要です。"

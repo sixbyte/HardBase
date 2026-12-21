@@ -3,7 +3,7 @@
 # 「TODO」の箇所を書き換えて images/<サービス名>/Dockerfile として使う。
 # 名前付きコンテキスト: base = base-static イメージ, tools = images/tools
 # TODO: 言語に合わせたビルド用イメージ
-ARG BUILD_IMAGE=golang:1.25-trixie
+ARG BUILD_IMAGE=golang:1.27-trixie
 
 # 1) ビルド段階: 自由にインストール・ビルドしてよい（ここは最終イメージに残らない）
 FROM ${BUILD_IMAGE} AS build

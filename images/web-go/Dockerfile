@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Web アプリの例: static-pie の Go バイナリを最小OS(base-static)に載せる。
 # 名前付きコンテキスト: base = base-static イメージ, tools = images/tools
-ARG GO_IMAGE=golang:1.25-trixie
+ARG GO_IMAGE=golang:1.27-trixie
 
 FROM ${GO_IMAGE} AS build
 WORKDIR /src

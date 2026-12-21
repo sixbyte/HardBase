@@ -24,8 +24,9 @@ docker compose up -d
 | データとパスワードも削除 | `docker compose down -v` |
 | Dockerfile の検査 / 脆弱性スキャン | `make lint` / `make scan` |
 
-`deb.debian.org` に出られない環境では、必要なパッケージ入りの Debian trixie 系イメージをビルダーに指定する。
-例: `BUILDER_IMAGE=golang:1.25-trixie docker compose up -d`
+最小OSのビルドでは毎回 `apt-get upgrade` でセキュリティ更新を取り込む。`deb.debian.org` に出られない環境では、
+更新を止めて、必要なパッケージ入りの Debian trixie 系イメージをビルダーに指定する。
+例: `APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d`
 
 ## 構成
 
@@ -80,9 +81,19 @@ docker compose up -d
 - PR: `make lint` → `make build`（硬化チェック込み）→ `make scan` → `make smoke`（起動して応答を確認）
 - main: amd64 / arm64 でビルドして GHCR に push し、Cosign で署名する。SBOM と来歴（provenance）も添付する。サービスは署名を確認した最小OSの上でビルドする
 
+## 自動メンテナンス
+
+| 仕組み | 頻度 | 内容 |
+| --- | --- | --- |
+| `images.yml`（定期実行） | 毎週月曜 03:00 JST | キャッシュを使わず再ビルドし、Debian と公式イメージのセキュリティ修正を取り込んで公開・署名する |
+| `scan.yml` | 毎日 06:00 JST | 公開中のイメージをスキャンし、修正版のある HIGH/CRITICAL があれば再ビルドを起動して Issue を作る |
+| `renovate.json` | 毎週月曜 | Go・公式イメージ・Actions の新版を検知して更新 PR を作る（DB のメジャー版は個別 PR） |
+
+人が行うのは、更新 PR の確認とマージ、DB のメジャー版移行（データ移行を伴う）くらいになる。
+Renovate を使うには、リポジトリに [Renovate GitHub App](https://github.com/apps/renovate) をインストールする。
+
 ## 未対応・次の作業
 
 - サービス別 seccomp プロファイル（学習で生成）と AppArmor
 - MySQL / MariaDB など他の DB
-- CI の Actions をコミット SHA で固定する
 - Kubernetes マニフェストと Argo CD

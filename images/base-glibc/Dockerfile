@@ -4,9 +4,14 @@
 ARG BUILDER_IMAGE=debian:trixie-slim
 FROM ${BUILDER_IMAGE} AS build
 ARG PACKAGES="libc6 libgcc-s1 libstdc++6 libssl3t64 zlib1g"
-RUN dpkg -s ${PACKAGES} ca-certificates tzdata >/dev/null 2>&1 || { \
-      apt-get update && apt-get install -y --no-install-recommends ${PACKAGES} ca-certificates tzdata \
-      && rm -rf /var/lib/apt/lists/*; }
+# APT_UPGRADE=1（既定）: 毎回 apt でセキュリティ更新を取り込む。定期再ビルドで修正が反映される。
+# APT_UPGRADE=0: apt に出られない環境用。ビルダーに入っているパッケージをそのまま使う。
+ARG APT_UPGRADE=1
+RUN if [ "$APT_UPGRADE" = "1" ]; then \
+      apt-get update && apt-get -y upgrade \
+      && apt-get install -y --no-install-recommends ${PACKAGES} ca-certificates tzdata \
+      && rm -rf /var/lib/apt/lists/*; \
+    else dpkg -s ${PACKAGES} ca-certificates tzdata >/dev/null; fi
 COPY tools/common-rootfs.sh /usr/local/bin/common-rootfs.sh
 COPY tools/copy-packages.sh /usr/local/bin/copy-packages.sh
 RUN copy-packages.sh /rootfs ${PACKAGES} \
