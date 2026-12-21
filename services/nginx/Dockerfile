@@ -23,6 +23,9 @@ RUN harden-check.sh /target /usr/sbin/nginx > /hardened.txt
 # 4) final image
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
+# Read by `sentinel status`; keep the list in sync with harden-check.sh above
+LABEL io.secureos.hardened="passed" \
+      io.secureos.allowed-executables="/usr/sbin/nginx"
 USER 65532:65532
 EXPOSE 8080
 STOPSIGNAL SIGQUIT

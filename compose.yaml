@@ -64,6 +64,7 @@ services:
       CONTAINERS: 1
       PING: 1
       VERSION: 1
+      NETWORKS: 1
       POST: 0
       DISABLE_IPV6: 1   # listen on the internal IPv4 network only
     volumes:

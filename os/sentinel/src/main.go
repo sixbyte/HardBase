@@ -3,6 +3,7 @@
 //	sentinel run          start monitoring (default): Docker events and Falco alerts to syslog / SIEM
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
+//	sentinel status       print the security status of every running container (--json, or service names)
 //	sentinel healthcheck  health check (for images without a shell)
 package main
 
@@ -39,8 +40,10 @@ func main() {
 		err = receive()
 	case "healthcheck":
 		err = healthcheck()
+	case "status":
+		err = status(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (run | test-event | receive | healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (run | status | test-event | receive | healthcheck)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

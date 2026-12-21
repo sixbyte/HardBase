@@ -7,6 +7,7 @@ Docker / Kubernetes 向けに、**最小構成で硬化済みのコンテナイ�
 - **最小OSイメージ**：`base-static`（約1MB）と `base-glibc`（約23MB）。シェル、パッケージマネージャ、coreutils を含まず、既定で非 root です。
 - **ビルド時の硬化チェック**：すべてのサービスイメージは `harden-check.sh` を通ります。シェル、パッケージマネージャ、setuid ファイル、誰でも書き込める場所、許可していない実行ファイルが含まれているとビルドが失敗します。
 - **実行時の硬化**：読み取り専用ルート、capabilities の全削除、`no-new-privileges`、リソース上限。
+- **コマンド1つでセキュリティ状況を表示**：`make status` で全コンテナの硬化状況、許可プロセス、書き込み可能な場所、通信できる範囲、検知ルールを一覧できます。
 - **sentinel**：監視エージェントです。コンテナの起動停止、コンテナへの `exec`、硬化違反、（任意で）Falco によるカーネルレベルの検知を、stdout・syslog（RFC 5424）・SIEM の Webhook へ出力します。
 - **すぐ使えるサービス**：nginx、PostgreSQL、Redis、サンプル Web アプリ。`compose.yaml` のブロックのコメントを外すだけで有効になります。
 
@@ -25,6 +26,64 @@ cd examples/full-stack
 docker compose up -d
 curl http://127.0.0.1:8080/        # nginx が配信する静的ページ
 curl http://127.0.0.1:8080/app/    # サンプル Web アプリへのプロキシ
+```
+
+## 仕組み
+
+```mermaid
+flowchart LR
+    subgraph host["Docker ホスト"]
+        sock[("/var/run/docker.sock")]
+        subgraph monitor["ネットワーク monitor（internal）"]
+            proxy["docker-socket-proxy<br/>GET のみ: events, containers, networks"]
+        end
+        sentinel["sentinel<br/>(base-static)"]
+        falco["Falco（任意）<br/>eBPF・特権"]
+        subgraph frontend["ネットワーク frontend"]
+            nginx["nginx<br/>(base-glibc)"]
+        end
+        subgraph backend["ネットワーク backend（internal・外部通信不可）"]
+            web["Web アプリ<br/>(base-static)"]
+            db[("PostgreSQL<br/>(base-glibc)")]
+            redis[("Redis<br/>(base-glibc)")]
+        end
+    end
+    user(("クライアント")) -->|"127.0.0.1:8080"| nginx
+    nginx -->|"/app/"| web
+    web --> db
+    web --> redis
+    sock -. 読み取り専用 .-> proxy
+    proxy -->|"Docker イベント + inspect"| sentinel
+    falco -->|"HTTP :2801/falco へアラート"| sentinel
+    sentinel -->|"JSON Lines"| stdout["stdout<br/>docker compose logs"]
+    sentinel -->|"RFC 5424"| syslog["syslog / SIEM"]
+    sentinel -->|"JSON / Splunk HEC"| webhook["SIEM Webhook"]
+```
+
+- アプリのコンテナはすべて最小の SecureOS イメージで動きます。シェルなし、読み取り専用ルート、capabilities なし、非 root です。
+- sentinel は Docker ソケットに直接触れません。`GET` 以外を拒否する docker-socket-proxy 経由でイベントを読みます。
+- `backend` ネットワークは `internal` なので、データベースが侵害されてもインターネットへ出られません。
+- 検知とコンテナの起動停止は、設定したすべての出力先へ同時に送られます。
+
+検知が届くまでの流れ：
+
+```mermaid
+sequenceDiagram
+    participant A as 攻撃者 / 運用者
+    participant D as Docker エンジン
+    participant P as docker-socket-proxy
+    participant S as sentinel
+    participant F as Falco（任意）
+    participant L as syslog / SIEM
+    A->>D: docker exec nginx sh
+    D-->>A: 失敗（イメージにシェルがない）
+    D->>P: イベント exec_create "sh"
+    P->>S: イベントストリーム
+    S->>S: ヘルスチェック? sentinel status? それ以外は検知
+    S->>L: detection.container_exec (high)
+    Note over F: 有効時はカーネルレベルで監視
+    F->>S: 想定外のプロセス / 書き込み / 通信
+    S->>L: detection.runtime (critical)
 ```
 
 ## リポジトリ構成
@@ -55,6 +114,28 @@ curl http://127.0.0.1:8080/app/    # サンプル Web アプリへのプロキ�
 そのあと、もう一度 `docker compose up -d` を実行します。PostgreSQL と Redis のパスワードは初回起動時に生成され、サービスごとのボリュームに保存されます。distroless の DB イメージにはシェルがないため、`initdb` は公式イメージで動く一時コンテナ `db-init` で1回だけ実行されます。常駐するのは硬化済みのイメージだけです。
 
 静的ファイルは `services/nginx/static/` に置きます。nginx は `/` でそれを配信し、`/app/` を `web` サービスへプロキシします。
+
+## ベースイメージの選び方：base-static と base-glibc
+
+どちらも Debian trixie のパッケージから必要なファイルだけを `scratch` にコピーして作ります。シェル、パッケージマネージャ、coreutils は含まず、既定で `nonroot`（65532）として動きます。
+
+| | `base-static` | `base-glibc` |
+| --- | --- | --- |
+| サイズ | 約1MB | 約23MB |
+| 中身 | CA 証明書、タイムゾーン（UTC, Asia）、`/etc/passwd`、`/etc/group`、`/tmp` | `base-static` の中身に加えて glibc、libgcc、libstdc++、OpenSSL 3、zlib、C.UTF-8 ロケール |
+| 向いているもの | 静的リンクのバイナリ：Go（`CGO_ENABLED=0`、または `sample-web` のような static-pie）、Rust（musl）、静的リンクの C | 動的リンクのソフトウェア：nginx、PostgreSQL、Redis、多くの apt パッケージ、C/C++、Rust（glibc）、コピーして持ち込む Python/Node ランタイム |
+| 攻撃対象領域 | 自分のバイナリだけ | 自分のバイナリと上記の共有ライブラリ |
+| 脆弱性の修正 | バイナリを再ビルド | 週次の再ビルドでライブラリの Debian セキュリティ修正を取り込む |
+| このリポジトリでの利用 | `sentinel`、`sample-web` | `nginx`、`postgres`、`redis` |
+
+目安として、`ldd バイナリ` が「not a dynamic executable」と出るなら `base-static` を使います。それ以外は `base-glibc` を使い、バイナリが必要とする追加のライブラリ（nginx なら libpcre2 など）は `collect.sh` がビルド時に `ldd` で見つけてコピーします。
+
+切り替えは `compose.yaml` の1行だけです。
+
+```yaml
+additional_contexts:
+  base: service:base-static   # または service:base-glibc
+```
 
 ## 独自の硬化イメージを作る
 
@@ -93,6 +174,61 @@ curl http://127.0.0.1:8080/app/    # サンプル Web アプリへのプロキ�
 - 初期化にシェルが必要な処理（DB の初期化など）は、`db-init` のように公式イメージで動く一時コンテナに分けます。
 - データディレクトリを既存ソフトの UID のまま使う場合は、対応する `/etc/passwd` を用意します（`services/postgres/prepare.sh` を参照）。
 
+## `docker compose up` から硬化済み本番環境まで
+
+### `docker compose up -d --build` で起きること
+
+```mermaid
+flowchart TD
+    up["docker compose up -d --build"] --> base["1. OS イメージのビルド<br/>base-static, base-glibc"]
+    base --> b1["2. build ステージ<br/>シェルと apt がある通常のイメージ<br/>インストール・コンパイル・設定"]
+    b1 --> b2["3. runtime ステージ<br/>FROM base + コピーしたファイルだけ"]
+    b2 --> b3{"4. check ステージ<br/>harden-check.sh"}
+    b3 -->|"シェル, パッケージマネージャ, setuid,<br/>誰でも書き込める場所, 許可外の実行ファイル"| fail["ビルド失敗<br/>原因のファイル名を表示"]
+    b3 -->|"合格"| b4["5. final イメージ<br/>非 root, io.secureos.* ラベル"]
+    b4 --> run["6. x-hardening 付きで起動<br/>read_only, cap_drop ALL, no-new-privileges,<br/>リソース上限, noexec tmpfs, internal ネットワーク"]
+    run --> verify["7. 起動時に sentinel が設定を検査<br/>違反 → detection.hardening_violation"]
+    verify --> watch["8. 継続監視<br/>exec, 起動停止, Falco → syslog / SIEM"]
+```
+
+build ステージの中身は出荷されません。runtime ステージにコピーしたものだけが最終イメージに入り、check ステージが危険なものが紛れ込んでいないことを確認します。つまり硬化は2回強制されます。ビルドが「イメージに何が入っているか」を、compose が「コンテナがどう動いてよいか」を決め、sentinel がその両方が守られているかを監視します。
+
+### 開発から本番まで
+
+```mermaid
+flowchart LR
+    dev["開発者<br/>docker compose up -d --build<br/>make status, make test-logging"] -->|"プルリクエスト"| ci["CI: images.yml<br/>lint, ビルド + 硬化チェック,<br/>Trivy スキャン, スモークテスト, ログテスト"]
+    ci -->|"main へのマージ / 週次"| pub["GHCR へ公開<br/>amd64 + arm64, Cosign 署名,<br/>SBOM, provenance"]
+    pub --> prod["本番ホスト<br/>docker compose pull<br/>docker compose up -d --no-build"]
+    scan["scan.yml 毎日<br/>公開イメージを Trivy で検査"] -->|"修正可能な HIGH/CRITICAL"| pub
+    reno["Renovate<br/>Go, ベースイメージ, Actions"] -->|"更新 PR"| ci
+```
+
+本番ホストの手順：
+
+1. **開発環境でビルドして確認する。** `docker compose up -d --build` の後、`make status`（全項目が `OK`）と `make test-logging` を確認します。
+2. **main へマージする。** CI がキャッシュなしで再ビルドし、硬化チェックとスキャンを再実行してから、署名付きのマルチアーキテクチャイメージを `ghcr.io/<owner>/secureos/<image>:<git sha>` と `:latest` に公開します。
+3. **本番ホストをレジストリに向け、バージョンを固定する。** `compose.yaml` と同じ場所の `.env` に書きます。
+   ```sh
+   REGISTRY=ghcr.io/<owner>/secureos
+   TAG=<git sha>                 # 本番では latest を使わず固定する
+   SYSLOG_ADDR=tls://siem.example.com:6514
+   MIN_SEVERITY=low
+   ```
+4. **（任意）展開前に署名を検証する。**
+   ```sh
+   cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
+     --certificate-identity-regexp 'https://github.com/<owner>/secureos/.github/workflows/images.yml@.*' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+5. **ビルドせずに展開する。** 本番ホストにはソースのビルドもコンパイラも apt への接続も不要です。
+   ```sh
+   docker compose pull
+   docker compose up -d --no-build
+   ```
+6. **確認する。** `make status` で稼働中の全コンテナの硬化・ネットワーク・ファイルのルールを確認し、`docker compose run --rm --no-deps sentinel test-event` で SIEM にイベントが届くことを確かめます。
+7. **更新を続ける。** 週次の再ビルドと毎日のスキャンで新しいイメージが公開されます。`TAG` を更新して手順5を繰り返します。
+
 ## セキュリティ監視とログ出力
 
 sentinel は OS レイヤーと一緒に起動し、次のイベントを出力します。
@@ -104,8 +240,9 @@ sentinel は OS レイヤーと一緒に起動し、次のイベントを出力�
 | `detection.hardening_violation`：SecureOS イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
 | `detection.runtime`：許可外のプロセス、ファイルレス実行、想定外の書き込み、認証情報の読み取り、特権 syscall、データストアからの外部通信 | medium〜critical | Falco（任意） |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info〜medium | sentinel |
+| `audit.status_viewed`：`sentinel status` が実行された | info | Docker イベント |
 
-sentinel は Docker に直接触れず、`docker-socket-proxy` 経由で読み取ります。このプロキシは events と containers への `GET` だけを通します。
+sentinel は Docker に直接触れず、`docker-socket-proxy` 経由で読み取ります。このプロキシは events、containers、networks への `GET` だけを通します。
 
 出力先は環境変数で設定します（`compose.yaml` と同じ場所の `.env` ファイルなど）。
 
@@ -139,6 +276,56 @@ make test-logging
 docker compose run --rm --no-deps sentinel test-event
 ```
 
+## セキュリティ状況の確認
+
+1つのコマンドで、稼働中の全コンテナについて、どう硬化されているか、何が許可されているか、何が検知されるかを表示します。
+
+```sh
+make status                                         # = docker compose exec sentinel /app/sentinel status
+docker compose exec sentinel /app/sentinel status nginx db     # 一部のサービスだけ
+docker compose exec sentinel /app/sentinel status --json       # スクリプトやダッシュボード向け
+make example-status                                 # フルスタックのサンプル
+```
+
+出力例（抜粋）：
+
+```text
+=== nginx   secureos/nginx:dev   [running]
+  SecureOS image, build check passed (harden-check.sh)
+  Hardening
+    [ OK ] non-root user              65532:65532
+    [ OK ] read-only root filesystem
+    [ OK ] capabilities               drop ALL; add none
+    [ OK ] no-new-privileges
+    [ OK ] Docker socket              not mounted
+    [ OK ] resource limits            memory 128MiB, cpu 1.0, pids 256
+  Processes
+    allowed executables : /usr/sbin/nginx
+    anything else       : not present in the image (no shell); an attempt is detected
+  Files
+    denied  : writes anywhere else (read-only root filesystem)
+    allowed : /tmp (tmpfs rw,noexec,nosuid,nodev,size=64m)
+  Network
+    networks   : secureos-example_frontend (external egress allowed)
+    published  : 127.0.0.1:8080 -> 8080/tcp
+    can reach  : web via secureos-example_frontend
+  Detection (what gets reported)
+    - docker exec into this container -> high
+    - process outside allowed executables -> critical  (Falco not running: rule inactive)
+    - file write outside writable paths -> error  (Falco not running: rule inactive)
+```
+
+| 項目 | 情報の出どころ |
+| --- | --- |
+| Hardening（硬化状況） | コンテナの実行時設定（`docker inspect`）：ユーザー、読み取り専用ルート、capabilities、`no-new-privileges`、特権、ホストの名前空間、Docker ソケット、seccomp、AppArmor、リソース上限 |
+| Build check（ビルド時チェック） | ラベル `io.secureos.hardened=passed`。`harden-check.sh` に合格した後の final ステージでのみ付与 |
+| Processes（許可プロセス） | ラベル `io.secureos.allowed-executables`。`harden-check.sh` に渡したものと同じ一覧 |
+| Files（ファイル操作の許可・拒否） | 読み取り専用ルートと、各 tmpfs・ボリュームとそのモード |
+| Network（通信） | 所属ネットワーク（internal か外部通信可か）、公開ポート、待ち受けポート、同じネットワークにいて通信できるコンテナ |
+| Detection（検知条件） | sentinel のルールと、`falco` プロファイル起動時はそのコンテナに適用される Falco のルール |
+
+`status` は読み取りだけを行います。`docker compose exec` での実行は exec 検知ではなく `audit.status_viewed`（info）として記録されるので、状況を閲覧したこと自体も SIEM で追えます。docker-socket-proxy のようなサードパーティのイメージは基本的なチェックのみで表示され、`root` ユーザーと Docker ソケットは想定どおりのため `WARN` と表示されます。
+
 ## deb.debian.org に接続できない環境でのビルド
 
 最小OSイメージは、ビルドのたびに `apt-get upgrade` でセキュリティ修正を取り込みます。apt に接続できない環境では、これを止めて、必要なパッケージが入ったビルダーイメージを指定します。
@@ -168,6 +355,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make scan` | 全イメージに Trivy |
 | `make smoke` | サンプルを起動して応答を確認 |
 | `make test-logging` | ログ出力テスト |
+| `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
 
 ## ロードマップ
 

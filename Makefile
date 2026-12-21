@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging
+.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging status example-status
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -38,3 +38,8 @@ smoke:            ## Start the example and check that it answers
 
 test-logging:     ## Check that start/stop and detection logs reach syslog and the webhook
 	$(EXAMPLE)/test-logging.sh
+
+status:           ## Show the security status of every running container (top-level stack)
+	docker compose exec sentinel /app/sentinel status $(ARGS)
+example-status:   ## Same as status, for the full-stack example
+	cd $(EXAMPLE) && docker compose exec sentinel /app/sentinel status $(ARGS)

@@ -27,6 +27,9 @@ RUN harden-check.sh /target /app/server > /hardened.txt
 # 4) final image
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
+# Read by `sentinel status`; keep the list in sync with harden-check.sh above
+LABEL io.secureos.hardened="passed" \
+      io.secureos.allowed-executables="/app/server"
 USER 65532:65532
 # TODO
 EXPOSE 8080

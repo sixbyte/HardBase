@@ -24,6 +24,9 @@ RUN harden-check.sh /target /usr/lib/postgresql/${PG_MAJOR}/bin/postgres /usr/li
 FROM runtime
 ARG PG_MAJOR
 COPY --from=check /hardened.txt /etc/secureos/hardened
+# Read by `sentinel status`; keep the list in sync with harden-check.sh above
+LABEL io.secureos.hardened="passed" \
+      io.secureos.allowed-executables="/usr/lib/postgresql/${PG_MAJOR}/bin/postgres,/usr/lib/postgresql/${PG_MAJOR}/bin/pg_isready"
 ENV PATH=/usr/lib/postgresql/${PG_MAJOR}/bin PGDATA=/var/lib/postgresql/data
 USER 999:999
 EXPOSE 5432

@@ -7,6 +7,7 @@ A template repository for building **minimal, hardened container images** for Do
 - **Minimal OS images**: `base-static` (~1 MB) and `base-glibc` (~23 MB). No shell, no package manager, no coreutils, non-root by default.
 - **Hardening enforced at build time**: every service image goes through `harden-check.sh`. The build fails if the image contains a shell, a package manager, setuid files, world-writable paths or executables you did not allow.
 - **Hardening enforced at run time**: read-only root, all capabilities dropped, `no-new-privileges`, resource limits.
+- **One-command security status**: `make status` lists the hardening, allowed processes, writable paths, network reachability and detection rules of every container.
 - **sentinel**: a monitoring agent that reports container start/stop, `exec` into containers, hardening violations and (optionally) Falco kernel-level detections to stdout, syslog (RFC 5424) and SIEM webhooks.
 - **Ready-made services**: nginx, PostgreSQL, Redis and a sample web app, enabled by uncommenting a block in `compose.yaml`.
 
@@ -25,6 +26,64 @@ cd examples/full-stack
 docker compose up -d
 curl http://127.0.0.1:8080/        # static page served by nginx
 curl http://127.0.0.1:8080/app/    # proxied to the sample web app
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph host["Docker host"]
+        sock[("/var/run/docker.sock")]
+        subgraph monitor["network: monitor (internal)"]
+            proxy["docker-socket-proxy<br/>GET only: events, containers, networks"]
+        end
+        sentinel["sentinel<br/>(base-static)"]
+        falco["Falco (optional)<br/>eBPF, privileged"]
+        subgraph frontend["network: frontend"]
+            nginx["nginx<br/>(base-glibc)"]
+        end
+        subgraph backend["network: backend (internal, no internet)"]
+            web["web app<br/>(base-static)"]
+            db[("PostgreSQL<br/>(base-glibc)")]
+            redis[("Redis<br/>(base-glibc)")]
+        end
+    end
+    user(("client")) -->|"127.0.0.1:8080"| nginx
+    nginx -->|"/app/"| web
+    web --> db
+    web --> redis
+    sock -. read-only .-> proxy
+    proxy -->|"Docker events + inspect"| sentinel
+    falco -->|"alerts over HTTP :2801/falco"| sentinel
+    sentinel -->|"JSON Lines"| stdout["stdout<br/>docker compose logs"]
+    sentinel -->|"RFC 5424"| syslog["syslog / SIEM"]
+    sentinel -->|"JSON / Splunk HEC"| webhook["SIEM webhook"]
+```
+
+- Every application container runs from a minimal SecureOS image with no shell, read-only root, no capabilities and a non-root user.
+- sentinel never touches the Docker socket. It reads events through docker-socket-proxy, which refuses anything but `GET`.
+- The `backend` network is `internal`, so databases cannot reach the internet even if compromised.
+- Detections and container start/stop events go to every configured output at once.
+
+How a detection travels:
+
+```mermaid
+sequenceDiagram
+    participant A as Attacker / operator
+    participant D as Docker engine
+    participant P as docker-socket-proxy
+    participant S as sentinel
+    participant F as Falco (optional)
+    participant L as syslog / SIEM
+    A->>D: docker exec nginx sh
+    D-->>A: fails: no shell in the image
+    D->>P: event exec_create "sh"
+    P->>S: event stream
+    S->>S: health check? sentinel status? otherwise detection
+    S->>L: detection.container_exec (high)
+    Note over F: kernel level, if enabled
+    F->>S: unexpected process / write / connection
+    S->>L: detection.runtime (critical)
 ```
 
 ## Repository layout
@@ -55,6 +114,28 @@ Open `compose.yaml` and uncomment the block of each service you want. Each block
 Then run `docker compose up -d` again. Passwords for PostgreSQL and Redis are generated on first start and stored in per-service volumes. The distroless database image has no shell, so `initdb` runs once in a short-lived `db-init` container based on the official image. Only the hardened image keeps running.
 
 Put your static files in `services/nginx/static/`. nginx serves them on `/` and proxies `/app/` to the `web` service.
+
+## Choosing a base image: base-static or base-glibc
+
+Both images are built from Debian trixie packages copied into `scratch`. They contain no shell, no package manager and no coreutils, and run as `nonroot` (65532) by default.
+
+| | `base-static` | `base-glibc` |
+| --- | --- | --- |
+| Size | ~1 MB | ~23 MB |
+| Contents | CA certificates, time zones (UTC, Asia), `/etc/passwd`, `/etc/group`, `/tmp` | everything in `base-static`, plus glibc, libgcc, libstdc++, OpenSSL 3, zlib and the C.UTF-8 locale |
+| For | Statically linked binaries: Go (`CGO_ENABLED=0`, or static-pie as in `sample-web`), Rust (musl), static C | Dynamically linked software: nginx, PostgreSQL, Redis, most apt packages, C/C++, Rust (glibc), Python/Node runtimes you copy in |
+| Attack surface | Only your binary | Your binary plus the shared libraries above |
+| Vulnerability fixes | Rebuild your binary | Weekly rebuild picks up Debian security fixes for the libraries |
+| Used here by | `sentinel`, `sample-web` | `nginx`, `postgres`, `redis` |
+
+Rule of thumb: if `ldd your-binary` says "not a dynamic executable", use `base-static`. Otherwise use `base-glibc` and let `collect.sh` copy the extra libraries the binary needs (for example libpcre2 for nginx); they are found with `ldd` at build time.
+
+To switch, change one line in `compose.yaml`:
+
+```yaml
+additional_contexts:
+  base: service:base-static   # or service:base-glibc
+```
 
 ## Building your own hardened image
 
@@ -93,6 +174,61 @@ When porting existing software:
 - Initialization that needs a shell (database init and similar) goes into a one-shot container based on the official image, like `db-init`.
 - If the data directory must keep the software's usual UID, ship a matching `/etc/passwd` (see `services/postgres/prepare.sh`).
 
+## From `docker compose up` to a hardened production environment
+
+### What happens when you run `docker compose up -d --build`
+
+```mermaid
+flowchart TD
+    up["docker compose up -d --build"] --> base["1. Build the OS images<br/>base-static, base-glibc"]
+    base --> b1["2. build stage<br/>regular image with shell + apt<br/>install, compile, configure"]
+    b1 --> b2["3. runtime stage<br/>FROM base + only the files you copy"]
+    b2 --> b3{"4. check stage<br/>harden-check.sh"}
+    b3 -->|"shell, package manager, setuid,<br/>world-writable, unlisted executable"| fail["build fails<br/>the error names the file"]
+    b3 -->|"passed"| b4["5. final image<br/>non-root, labels io.secureos.*"]
+    b4 --> run["6. container starts with x-hardening<br/>read_only, cap_drop ALL, no-new-privileges,<br/>limits, noexec tmpfs, internal networks"]
+    run --> verify["7. sentinel inspects it on start<br/>policy violation → detection.hardening_violation"]
+    verify --> watch["8. continuous monitoring<br/>exec, lifecycle, Falco → syslog / SIEM"]
+```
+
+The build stage never ships: only what you copy into the runtime stage reaches the final image, and the check stage proves that nothing dangerous slipped in. Hardening is therefore enforced twice: by the build (what is in the image) and by compose (how the container may run), and sentinel watches that both stay true.
+
+### Development to production
+
+```mermaid
+flowchart LR
+    dev["Developer<br/>docker compose up -d --build<br/>make status, make test-logging"] -->|"pull request"| ci["CI: images.yml<br/>lint, build + hardening check,<br/>Trivy scan, smoke test, log test"]
+    ci -->|"merge to main / weekly"| pub["Publish to GHCR<br/>amd64 + arm64, Cosign signature,<br/>SBOM, provenance"]
+    pub --> prod["Production hosts<br/>docker compose pull<br/>docker compose up -d --no-build"]
+    scan["scan.yml daily<br/>Trivy on published images"] -->|"fixable HIGH/CRITICAL"| pub
+    reno["Renovate<br/>Go, base images, Actions"] -->|"update PR"| ci
+```
+
+Steps for a production host:
+
+1. **Build and verify in development.** `docker compose up -d --build`, then `make status` (every check `OK`) and `make test-logging`.
+2. **Merge to main.** CI rebuilds without cache, runs the hardening check again, scans, and publishes signed multi-arch images to `ghcr.io/<owner>/secureos/<image>:<git sha>` and `:latest`.
+3. **Point the host at the registry and pin a version.** In `.env` next to `compose.yaml`:
+   ```sh
+   REGISTRY=ghcr.io/<owner>/secureos
+   TAG=<git sha>                 # pin; do not use latest in production
+   SYSLOG_ADDR=tls://siem.example.com:6514
+   MIN_SEVERITY=low
+   ```
+4. **Optionally verify the signatures** before rolling out:
+   ```sh
+   cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
+     --certificate-identity-regexp 'https://github.com/<owner>/secureos/.github/workflows/images.yml@.*' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
+5. **Deploy without building.** Production hosts need no source build, compilers or apt access:
+   ```sh
+   docker compose pull
+   docker compose up -d --no-build
+   ```
+6. **Confirm.** `make status` shows the hardening, network and file rules of every running container, and `docker compose run --rm --no-deps sentinel test-event` proves that your SIEM receives events.
+7. **Stay updated.** The weekly rebuild and daily scan publish new images; update `TAG` and repeat step 5.
+
 ## Security monitoring and log output
 
 sentinel runs with the OS layer and reports these events:
@@ -104,8 +240,9 @@ sentinel runs with the OS layer and reports these events:
 | `detection.hardening_violation`: a SecureOS image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
 | `detection.runtime`: unexpected process, fileless execution, unexpected write, credential read, privileged syscall, outbound traffic from a datastore | medium to critical | Falco (optional) |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info to medium | sentinel |
+| `audit.status_viewed`: someone ran `sentinel status` | info | Docker events |
 
-sentinel reads Docker only through `docker-socket-proxy`, which allows `GET` requests for events and containers and nothing else.
+sentinel reads Docker only through `docker-socket-proxy`, which allows `GET` requests for events, containers and networks and nothing else.
 
 Configure destinations with environment variables, for example in a `.env` file next to `compose.yaml`:
 
@@ -139,6 +276,56 @@ This starts the full-stack example with a test receiver, restarts a container, a
 docker compose run --rm --no-deps sentinel test-event
 ```
 
+## Checking the security status
+
+One command shows, for every running container, how it is hardened, what it may do and what is reported:
+
+```sh
+make status                                         # = docker compose exec sentinel /app/sentinel status
+docker compose exec sentinel /app/sentinel status nginx db     # only some services
+docker compose exec sentinel /app/sentinel status --json       # for scripts and dashboards
+make example-status                                 # the full-stack example
+```
+
+Example (abridged):
+
+```text
+=== nginx   secureos/nginx:dev   [running]
+  SecureOS image, build check passed (harden-check.sh)
+  Hardening
+    [ OK ] non-root user              65532:65532
+    [ OK ] read-only root filesystem
+    [ OK ] capabilities               drop ALL; add none
+    [ OK ] no-new-privileges
+    [ OK ] Docker socket              not mounted
+    [ OK ] resource limits            memory 128MiB, cpu 1.0, pids 256
+  Processes
+    allowed executables : /usr/sbin/nginx
+    anything else       : not present in the image (no shell); an attempt is detected
+  Files
+    denied  : writes anywhere else (read-only root filesystem)
+    allowed : /tmp (tmpfs rw,noexec,nosuid,nodev,size=64m)
+  Network
+    networks   : secureos-example_frontend (external egress allowed)
+    published  : 127.0.0.1:8080 -> 8080/tcp
+    can reach  : web via secureos-example_frontend
+  Detection (what gets reported)
+    - docker exec into this container -> high
+    - process outside allowed executables -> critical  (Falco not running: rule inactive)
+    - file write outside writable paths -> error  (Falco not running: rule inactive)
+```
+
+| Section | Where the information comes from |
+| --- | --- |
+| Hardening | The container's runtime settings (`docker inspect`): user, read-only root, capabilities, `no-new-privileges`, privileged, host namespaces, Docker socket, seccomp, AppArmor, limits |
+| Build check | Label `io.secureos.hardened=passed`, set only in the final stage after `harden-check.sh` succeeded |
+| Processes | Label `io.secureos.allowed-executables`, the same list given to `harden-check.sh` |
+| Files | Read-only root plus every tmpfs and volume, with its mode |
+| Network | Networks (internal or with egress), published ports, listening ports and which containers share a network |
+| Detection | The sentinel rules and, when the `falco` profile is running, the Falco rules that apply to the container |
+
+`status` only reads. Running it with `docker compose exec` is recorded as an `audit.status_viewed` event (info) instead of an exec detection, so viewing the status is still visible in your SIEM. Third-party images such as docker-socket-proxy are listed with basic checks; its `root` user and Docker socket are expected and shown as `WARN`.
+
 ## Builds without access to deb.debian.org
 
 The OS images run `apt-get upgrade` on every build to pick up security fixes. Where apt is unreachable, skip it and use a builder image that already contains the needed packages:
@@ -168,6 +355,7 @@ Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repos
 | `make scan` | Trivy on every image |
 | `make smoke` | Start the example and check that it answers |
 | `make test-logging` | Log output test |
+| `make status` / `make example-status` | Security status of every running container (`ARGS="--json"` or service names) |
 
 ## Roadmap
 

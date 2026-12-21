@@ -22,6 +22,9 @@ RUN harden-check.sh /target /usr/local/bin/redis-server > /hardened.txt
 
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
+# Read by `sentinel status`; keep the list in sync with harden-check.sh above
+LABEL io.secureos.hardened="passed" \
+      io.secureos.allowed-executables="/usr/local/bin/redis-server"
 USER 999:999
 EXPOSE 6379
 ENTRYPOINT ["/usr/local/bin/redis-server", "/etc/redis/redis.conf"]

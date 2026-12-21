@@ -23,6 +23,9 @@ RUN harden-check.sh /target /app/web /app/healthcheck > /hardened.txt
 
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
+# Read by `sentinel status`; keep the list in sync with harden-check.sh above
+LABEL io.secureos.hardened="passed" \
+      io.secureos.allowed-executables="/app/web,/app/healthcheck"
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/app/healthcheck"]

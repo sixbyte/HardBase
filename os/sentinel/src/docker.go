@@ -52,28 +52,55 @@ type dockerEvent struct {
 }
 
 type containerInfo struct {
-	ID     string `json:"Id"`
-	Name   string `json:"Name"`
+	ID    string `json:"Id"`
+	Name  string `json:"Name"`
+	State struct {
+		Status string `json:"Status"`
+		Health *struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
+	} `json:"State"`
 	Config struct {
-		Image       string            `json:"Image"`
-		User        string            `json:"User"`
-		Labels      map[string]string `json:"Labels"`
-		Healthcheck *struct {
+		Image        string              `json:"Image"`
+		User         string              `json:"User"`
+		Entrypoint   []string            `json:"Entrypoint"`
+		Labels       map[string]string   `json:"Labels"`
+		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
+		Healthcheck  *struct {
 			Test []string `json:"Test"`
 		} `json:"Healthcheck"`
 	} `json:"Config"`
 	HostConfig struct {
-		Privileged     bool     `json:"Privileged"`
-		CapAdd         []string `json:"CapAdd"`
-		ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
-		SecurityOpt    []string `json:"SecurityOpt"`
-		NetworkMode    string   `json:"NetworkMode"`
-		PidMode        string   `json:"PidMode"`
-		IpcMode        string   `json:"IpcMode"`
+		Privileged     bool              `json:"Privileged"`
+		CapAdd         []string          `json:"CapAdd"`
+		CapDrop        []string          `json:"CapDrop"`
+		ReadonlyRootfs bool              `json:"ReadonlyRootfs"`
+		SecurityOpt    []string          `json:"SecurityOpt"`
+		NetworkMode    string            `json:"NetworkMode"`
+		PidMode        string            `json:"PidMode"`
+		IpcMode        string            `json:"IpcMode"`
+		Tmpfs          map[string]string `json:"Tmpfs"`
+		Memory         int64             `json:"Memory"`
+		NanoCpus       int64             `json:"NanoCpus"`
+		PidsLimit      *int64            `json:"PidsLimit"`
+		PortBindings   map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"PortBindings"`
 	} `json:"HostConfig"`
 	Mounts []struct {
-		Source string `json:"Source"`
+		Type        string `json:"Type"`
+		Name        string `json:"Name"`
+		Source      string `json:"Source"`
+		Destination string `json:"Destination"`
+		RW          bool   `json:"RW"`
 	} `json:"Mounts"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			NetworkID string `json:"NetworkID"`
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
 }
 
 func (c *DockerClient) inspect(ctx context.Context, id string) (*containerInfo, error) {
@@ -269,6 +296,14 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 		if ci != nil && isHealthcheck(ci, cmd) {
 			return // Docker health checks also arrive as exec events; skip them
 		}
+		if ci != nil && isStatusView(ci, cmd) {
+			// `docker compose exec sentinel /app/sentinel status` is read-only; keep an audit record
+			ev := newEvent("audit", "audit.status_viewed", SevInfo, "docker", "Security status viewed via "+ref.Name)
+			ev.Container = ref
+			ev.Process = &ProcessRef{Cmdline: cmd}
+			w.out.Emit(ev)
+			return
+		}
 		sev := SevMedium
 		msg := "Command executed inside container: " + ref.Name
 		if w.managed(ref.Image) {
@@ -282,6 +317,15 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 		ev.Process = &ProcessRef{Cmdline: cmd}
 		w.out.Emit(ev)
 	}
+}
+
+// isStatusView reports whether an exec only runs `sentinel status` inside the sentinel container.
+func isStatusView(ci *containerInfo, cmd string) bool {
+	if len(ci.Config.Entrypoint) == 0 || ci.Config.Entrypoint[0] != "/app/sentinel" {
+		return false
+	}
+	f := strings.Fields(cmd)
+	return len(f) >= 2 && f[0] == "/app/sentinel" && f[1] == "status"
 }
 
 func isHealthcheck(ci *containerInfo, cmd string) bool {
