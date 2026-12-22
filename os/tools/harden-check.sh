@@ -2,8 +2,18 @@
 # Inspects the finished image rootfs ($1) and fails the build if it breaks the hardening rules.
 # On success it prints the result (stored in the image as /etc/secureos/hardened).
 # Usage: harden-check.sh /target [allowed executable ...]
+#        harden-check.sh --policy policy.yaml /target   (executables: list of the service policy)
+# Allowed executables may use shell globs, e.g. /usr/lib/postgresql/*/bin/postgres
 set -eu
+POLICY=""
+if [ "${1:-}" = "--policy" ]; then POLICY="$2"; shift 2; fi
 T="$1"; shift
+if [ -n "$POLICY" ]; then
+  # Read the block list under `executables:` (one "- /path" per line)
+  set -f  # keep globs as patterns
+  set -- $(sed -n '/^executables:/,/^[^[:space:]-]/{/^[[:space:]]*-[[:space:]]/{s/#.*//;s/^[[:space:]]*-[[:space:]]*//;s/["'\'']//g;p}}' "$POLICY")
+  [ "$#" -gt 0 ] || { echo "HARDEN-CHECK FAIL: no executables in $POLICY" >&2; exit 1; }
+fi
 fail=0
 err() { echo "HARDEN-CHECK FAIL: $*" >&2; fail=1; }
 
@@ -28,9 +38,16 @@ found=$(find "$T" -xdev \( -type d -perm -0002 ! -perm -1000 \) -o \( -type f -p
 if [ "$#" -gt 0 ]; then
   find "$T" -xdev -type f -perm -0100 ! -name '*.so' ! -name '*.so.*' ! -name 'ld-linux*' 2>/dev/null \
     | sed "s#^$T##" | sort > /tmp/execs
-  for a in "$@"; do echo "$a"; done | sort > /tmp/allowed
-  extra=$(comm -23 /tmp/execs /tmp/allowed)
-  [ -z "$extra" ] || err "unexpected executables: $extra"
+  extra=""
+  while IFS= read -r f; do
+    ok=0
+    for a in "$@"; do
+      # shellcheck disable=SC2254
+      case "$f" in $a) ok=1; break ;; esac
+    done
+    [ "$ok" -eq 1 ] || extra="$extra $f"
+  done < /tmp/execs
+  [ -z "$extra" ] || err "unexpected executables:$extra"
 fi
 
 # 5. No password hashes or /etc/shadow

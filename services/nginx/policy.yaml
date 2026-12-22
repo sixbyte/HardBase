@@ -1,0 +1,18 @@
+# Security policy for the nginx image. Written before the build and used to:
+#   - check the image at build time (harden-check.sh: executables)
+#   - generate Falco detection rules (everything below)
+#   - show what is allowed in `make status`
+# Format reference: policies/README.md. Docker's embedded DNS (127.0.0.11) is always allowed.
+image: nginx
+description: Static files on / and a reverse proxy to `web` on /app/
+executables:
+  - /usr/sbin/nginx
+writable:
+  - /tmp                  # pid file and temp files (tmpfs)
+network:
+  listen:
+    - 8080/tcp            # inbound HTTP
+  connect:
+    - service: web        # reverse proxy upstream
+      ports: [8080/tcp]
+  egress: []              # nginx never connects to the internet; any attempt is detected

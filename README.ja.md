@@ -7,6 +7,7 @@ Docker / Kubernetes 向けに、**最小構成で硬化済みのコンテナイ�
 - **最小OSイメージ**：`base-static`（約1MB）と `base-glibc`（約23MB）。シェル、パッケージマネージャ、coreutils を含まず、既定で非 root です。
 - **ビルド時の硬化チェック**：すべてのサービスイメージは `harden-check.sh` を通ります。シェル、パッケージマネージャ、setuid ファイル、誰でも書き込める場所、許可していない実行ファイルが含まれているとビルドが失敗します。
 - **実行時の硬化**：読み取り専用ルート、capabilities の全削除、`no-new-privileges`、リソース上限。
+- **サービスポリシー**：サービスごとの `policy.yaml` に、実行・書き込み・待ち受け・通信してよい範囲を書きます。許可外の実行ファイルがあればビルドが失敗し、Falco のルールとしてそれ以外の動作（突然外へ通信し始めた nginx など）を検知します。
 - **コマンド1つでセキュリティ状況を表示**：`make status` で全コンテナの硬化状況、許可プロセス、書き込み可能な場所、通信できる範囲、検知ルールを一覧できます。
 - **sentinel**：監視エージェントです。コンテナの起動停止、コンテナへの `exec`、硬化違反、（任意で）Falco によるカーネルレベルの検知を、stdout・syslog（RFC 5424）・SIEM の Webhook へ出力します。
 - **すぐ使えるサービス**：nginx、PostgreSQL、Redis、サンプル Web アプリ。`compose.yaml` のブロックのコメントを外すだけで有効になります。
@@ -97,7 +98,7 @@ sequenceDiagram
 | `services/` | 硬化済みのサービス定義：`nginx`、`postgres`、`redis`、`sample-web` |
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
-| `policies/` | SecureOS 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
+| `policies/` | ポリシーの書式とサンプル、SecureOS 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
 
 ## nginx・PostgreSQL・Redis を追加する
@@ -108,8 +109,8 @@ sequenceDiagram
 | --- | --- | --- |
 | nginx | `nginx`、ネットワーク `frontend` | 約42MB |
 | サンプル Web アプリ | `web`、ネットワーク `frontend` と `backend` | 約22MB |
-| PostgreSQL 17 | `db`、`db-init`、`secrets-init`、ネットワーク `backend`、`volumes:` セクション | 約130MB（公式イメージは約670MB） |
-| Redis 8 | `redis`、`secrets-init`、ネットワーク `backend`、`volumes:` セクション | 約79MB |
+| PostgreSQL 17 | `db`、`db-init`、`secrets-init`、ネットワーク `backend`、ボリューム `db-data`・`db-secrets`・`redis-secrets` | 約130MB（公式イメージは約670MB） |
+| Redis 8 | `redis`、`secrets-init`、ネットワーク `backend`、ボリューム `redis-data`・`redis-secrets`・`db-secrets` | 約79MB |
 
 そのあと、もう一度 `docker compose up -d` を実行します。PostgreSQL と Redis のパスワードは初回起動時に生成され、サービスごとのボリュームに保存されます。distroless の DB イメージにはシェルがないため、`initdb` は公式イメージで動く一時コンテナ `db-init` で1回だけ実行されます。常駐するのは硬化済みのイメージだけです。
 
@@ -143,7 +144,7 @@ additional_contexts:
 
 1. **build**：シェルと apt がある普通のイメージです。インストール、コンパイル、設定を自由に行えます。この段階のものは最終イメージに残りません。
 2. **runtime**：`FROM base`（最小OS）に、コピーしたファイルだけを載せます。
-3. **check**：runtime のファイルシステムに対して、許可する実行ファイルの一覧を渡して `harden-check.sh` を実行します。違反があればビルドが失敗します。
+3. **check**：runtime のファイルシステムに対して、サービスの `policy.yaml` に書いた実行ファイルの一覧で `harden-check.sh` を実行します。違反があればビルドが失敗します。
 4. **final**：runtime に検査結果（`/etc/secureos/hardened`）を加え、非 root で起動します。
 
 手順：
@@ -151,7 +152,7 @@ additional_contexts:
 1. 出発点を選びます。
    - Go・Rust・C などの自作アプリ：`templates/static-app/`
    - 既存ソフト（apt パッケージや公式イメージ）：`templates/dynamic-app/`、または `services/nginx`・`services/postgres`・`services/redis` のうち近いものをコピー
-2. `services/<名前>/` にコピーし、`TODO` を埋めます。既存ソフトの場合は、実行ファイルと設定ファイルを `collect.sh` に列挙します。依存する共有ライブラリは自動で見つけてコピーされます。
+2. `services/<名前>/` にコピー（Dockerfile と `policy.yaml`）し、`TODO` を埋めます。`policy.yaml` は `policies/examples/` の近いサンプルから始めます。既存ソフトの場合は、実行ファイルと設定ファイルを `collect.sh` に列挙します。依存する共有ライブラリは自動で見つけてコピーされます。
 3. `compose.yaml` にサービスを追加します（`nginx` のブロックをコピーして名前を変えます）。
    ```yaml
    myservice:
@@ -166,7 +167,7 @@ additional_contexts:
    ```
 4. 書き込みが必要な場所は、すべて `tmpfs` かボリュームで宣言します。どうしても capability が必要な場合は、その1つだけを `cap_add` で追加し、sentinel 向けにラベル `secureos.allow-caps: "NAME"` で許可します。
 5. `docker compose up -d --build` を実行します。硬化チェックに失敗した場合は、runtime に入れてはいけないファイルがエラーに表示されます。
-6. サービスの実行ファイルを `policies/falco/secureos_rules.yaml` の `secureos_allowed_binaries` に、サービスを `.github/workflows/images.yml` の CI マトリクスに追加します。
+6. `make policy-check` と `make status` でポリシーと実際のコンテナが合っているか確認し、サービスを `.github/workflows/images.yml` の CI マトリクスに追加します。
 
 既存ソフトを移すときの注意：
 
@@ -229,6 +230,43 @@ flowchart LR
 6. **確認する。** `make status` で稼働中の全コンテナの硬化・ネットワーク・ファイルのルールを確認し、`docker compose run --rm --no-deps sentinel test-event` で SIEM にイベントが届くことを確かめます。
 7. **更新を続ける。** 週次の再ビルドと毎日のスキャンで新しいイメージが公開されます。`TAG` を更新して手順5を繰り返します。
 
+## サービスポリシー：各サービスに許可すること
+
+各サービスは、Dockerfile の隣に `policy.yaml` を持ちます。ビルド前に書いておくファイルで、実行ファイル、書き込み可能な場所、待ち受けポート、許可する通信先を列挙します。同じファイルを使って、許可外の実行ファイルがあればビルドを失敗させ、Falco の検知ルールを生成し、`make status` に表示します。
+
+```yaml
+# services/nginx/policy.yaml
+image: nginx
+executables: [/usr/sbin/nginx]
+writable: [/tmp]
+network:
+  listen: [8080/tcp]          # 受信のみ
+  connect:                    # リバースプロキシの転送先
+    - service: web
+      ports: [8080/tcp]
+  egress: []                  # インターネットへの通信なし：外向き通信はすべて検知
+```
+
+```mermaid
+flowchart LR
+    pol["policy.yaml"] -->|"executables"| build["ビルド<br/>harden-check.sh"]
+    pol -->|"docker compose up<br/>(policy サービス)"| rules["Falco ルール"]
+    rules --> falco["Falco"] -->|"ポリシー外の動作"| sentinel["sentinel"] --> siem["syslog / SIEM"]
+    pol --> status["make status"]
+```
+
+| 検知する内容 | ルール | 重要度 |
+| --- | --- | --- |
+| `executables` 以外のプログラムの実行、または実行の失敗（`/bin/sh` など） | Unexpected Process / Failed Exec | critical / error |
+| `writable` 以外への書き込み | Unexpected File Write | error |
+| `listen` にないポートの待ち受け（バインドシェルなど） | Unexpected Listen | critical |
+| `connect` にないコンテナやプライベートアドレスへの通信 | Unexpected Internal Connection | error |
+| `egress` にないインターネットへの通信 | Unexpected Egress | critical |
+
+常に許可されるもの：Docker の内蔵 DNS（127.0.0.11。コンテナ同士の名前解決に使います）と、受信した通信への応答（`listen` のポートから返す UDP の応答を含む）。DNS の問い合わせに紛れ込ませたデータの持ち出しは、宛先だけでは検知できません。
+
+これらの検知には Falco が必要です（`docker compose --profile falco up -d`）。ポリシーを編集したら `make policy` を、全ポリシーの検証は `make policy-check` を実行します。書式の詳細、UDP と DNS の扱い、Web サーバ・リバースプロキシ・DNS クライアント・DNS サーバのサンプルは [policies/README.md](policies/README.md) にあります。
+
 ## セキュリティ監視とログ出力
 
 sentinel は OS レイヤーと一緒に起動し、次のイベントを出力します。
@@ -238,7 +276,7 @@ sentinel は OS レイヤーと一緒に起動し、次のイベントを出力�
 | `container.start` / `stop` / `die` / `restart` / `oom` / `unhealthy` | info〜medium | Docker イベント |
 | `detection.container_exec`：コンテナへの `docker exec`（ヘルスチェックは除外） | SecureOS イメージなら high | Docker イベント |
 | `detection.hardening_violation`：SecureOS イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
-| `detection.runtime`：許可外のプロセス、ファイルレス実行、想定外の書き込み、認証情報の読み取り、特権 syscall、データストアからの外部通信 | medium〜critical | Falco（任意） |
+| `detection.runtime`：サービスポリシー外の動作（プロセス、書き込み、待ち受けポート、内部通信、インターネットへの通信）、コマンド実行の失敗、ファイルレス実行、認証情報の読み取り、特権 syscall | warning〜critical | Falco（任意） |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info〜medium | sentinel |
 | `audit.status_viewed`：`sentinel status` が実行された | info | Docker イベント |
 
@@ -309,6 +347,11 @@ make example-status                                 # フルスタックのサ�
     networks   : secureos-example_frontend (external egress allowed)
     published  : 127.0.0.1:8080 -> 8080/tcp
     can reach  : web via secureos-example_frontend
+  Policy (services/nginx/policy.yaml)
+    listen      : 8080/tcp
+    connect to  : web 8080/tcp
+    internet    : none (any outbound connection is detected)
+    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports
   Detection (what gets reported)
     - docker exec into this container -> high
     - process outside allowed executables -> critical  (Falco not running: rule inactive)
@@ -319,7 +362,8 @@ make example-status                                 # フルスタックのサ�
 | --- | --- |
 | Hardening（硬化状況） | コンテナの実行時設定（`docker inspect`）：ユーザー、読み取り専用ルート、capabilities、`no-new-privileges`、特権、ホストの名前空間、Docker ソケット、seccomp、AppArmor、リソース上限 |
 | Build check（ビルド時チェック） | ラベル `io.secureos.hardened=passed`。`harden-check.sh` に合格した後の final ステージでのみ付与 |
-| Processes（許可プロセス） | ラベル `io.secureos.allowed-executables`。`harden-check.sh` に渡したものと同じ一覧 |
+| Processes（許可プロセス） | サービスの `policy.yaml` の `executables`。ビルド時に `harden-check.sh` が検査したものと同じ一覧 |
+| Policy（ポリシー） | サービスの `policy.yaml`（listen、connect、egress）と、実際のコンテナとの差分（ポリシーにない公開ポートや書き込み可能なマウント、ネットワーク上は到達できるがポリシーで許可していないコンテナ） |
 | Files（ファイル操作の許可・拒否） | 読み取り専用ルートと、各 tmpfs・ボリュームとそのモード |
 | Network（通信） | 所属ネットワーク（internal か外部通信可か）、公開ポート、待ち受けポート、同じネットワークにいて通信できるコンテナ |
 | Detection（検知条件） | sentinel のルールと、`falco` プロファイル起動時はそのコンテナに適用される Falco のルール |
@@ -355,6 +399,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make scan` | 全イメージに Trivy |
 | `make smoke` | サンプルを起動して応答を確認 |
 | `make test-logging` | ログ出力テスト |
+| `make policy` / `make policy-check` | サービスポリシーの再コンパイル（と Falco の再読み込み）／全ポリシーの検証 |
 | `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
 
 ## ロードマップ

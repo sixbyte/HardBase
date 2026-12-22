@@ -17,19 +17,20 @@ RUN CGO_ENABLED=1 go build -trimpath -buildmode=pie -tags netgo,osusergo \
 FROM base AS runtime
 COPY --from=build /rootfs/ /
 
-# 3) hardening check: list the allowed executables (anything else fails the build)
+# 3) hardening check against policy.yaml
 FROM ${BUILD_IMAGE} AS check
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
-# TODO: list your executables
-RUN harden-check.sh /target /app/server > /hardened.txt
+# Allowed executables come from policy.yaml (anything else fails the build)
+COPY policy.yaml /policy.yaml
+RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 # 4) final image
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# Read by `sentinel status`; keep the list in sync with harden-check.sh above
-LABEL io.secureos.hardened="passed" \
-      io.secureos.allowed-executables="/app/server"
+COPY policy.yaml /etc/secureos/policy.yaml
+# Read by `sentinel status`: set only after harden-check.sh passed
+LABEL io.secureos.hardened="passed"
 USER 65532:65532
 # TODO
 EXPOSE 8080

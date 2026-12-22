@@ -1,0 +1,13 @@
+# Security policy for the Redis image. Format reference: policies/README.md
+image: redis
+description: Redis on the internal backend network
+executables:
+  - /usr/local/bin/redis-server
+writable:
+  - /tmp
+  - /data
+network:
+  listen:
+    - 6379/tcp
+  connect: []
+  egress: []

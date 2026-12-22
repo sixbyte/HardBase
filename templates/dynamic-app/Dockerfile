@@ -24,14 +24,16 @@ COPY --from=build /rootfs/ /
 FROM ${SRC_IMAGE} AS check
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
-RUN harden-check.sh /target /usr/sbin/TODO-server > /hardened.txt
+# Allowed executables come from policy.yaml (anything else fails the build)
+COPY policy.yaml /policy.yaml
+RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 # 4) final image
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# Read by `sentinel status`; keep the list in sync with harden-check.sh above
-LABEL io.secureos.hardened="passed" \
-      io.secureos.allowed-executables="/usr/sbin/TODO-server"
+COPY policy.yaml /etc/secureos/policy.yaml
+# Read by `sentinel status`: set only after harden-check.sh passed
+LABEL io.secureos.hardened="passed"
 # TODO: to keep an existing software's UID, also ship a matching /etc/passwd (see services/postgres/prepare.sh)
 USER 65532:65532
 # TODO

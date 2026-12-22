@@ -1,38 +1,44 @@
 # Falco rules for SecureOS
-# SecureOS images contain nothing but explicitly allowed executables, so any other
-# execution, unexpected write or connection is almost certainly an attack or a misconfiguration.
-# When you add a service, add its executables to secureos_allowed_binaries.
+# Shared macros and rules for every SecureOS image. Per-service rules (allowed executables,
+# writes, ports and destinations) are generated from services/<name>/policy.yaml
+# by `sentinel policy compile` into secureos_policy_rules.yaml.
 
 - macro: secureos_container
   condition: >
     container.image.repository startswith "secureos/" or
     container.image.repository contains "/secureos/"
 
-- list: secureos_allowed_binaries
-  items: [
-    /app/web, /app/healthcheck, /app/sentinel,
-    /usr/sbin/nginx,
-    /usr/lib/postgresql/17/bin/postgres, /usr/lib/postgresql/17/bin/pg_isready,
-    /usr/local/bin/redis-server
-  ]
-
-# Paths where writes are allowed (tmpfs and data volumes)
-- macro: secureos_writable_path
+# Outbound traffic: TCP connect, or a UDP datagram sent on an unconnected socket.
+# Loopback is excluded, so Docker's embedded DNS (127.0.0.11), which resolves other
+# containers by name, is always allowed. Falco sees the address the program used
+# (127.0.0.11:53), before Docker redirects it to its internal port.
+- macro: secureos_conn
   condition: >
-    fd.name startswith "/tmp/" or
-    fd.name startswith "/var/lib/postgresql/data/" or
-    fd.name startswith "/data/" or
-    fd.name startswith "/dev/" or
-    fd.name startswith "/proc/self/"
+    ((evt.type = connect) or
+     (evt.type in (sendto, sendmsg) and fd.l4proto = udp and
+      fd.connected = false and fd.name_changed = true)) and
+    (fd.typechar = 4 or fd.typechar = 6) and
+    (evt.rawres >= 0 or evt.res = EINPROGRESS) and
+    not fd.rnet in ("127.0.0.0/8", "::1/128") and fd.rip != "0.0.0.0"
 
-- rule: SecureOS Unexpected Process
-  desc: An executable outside the allow list started in a SecureOS container (e.g. post-exploitation tooling)
-  condition: spawned_process and secureos_container and not proc.exepath in (secureos_allowed_binaries)
-  output: >
-    Unexpected process in SecureOS container (exe=%proc.exepath cmdline=%proc.cmdline parent=%proc.pname
-    user=%user.name container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
-  priority: CRITICAL
-  tags: [secureos, process, mitre_execution]
+- macro: secureos_private_dest
+  condition: fd.rnet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")
+
+# A socket opened for incoming traffic: TCP listen, or a UDP bind to a fixed port
+- macro: secureos_server_socket
+  condition: >
+    ((evt.type = listen) or
+     (evt.type = bind and fd.l4proto = udp and fd.lport != 0)) and
+    evt.rawres >= 0
+
+- macro: always_true
+  condition: (evt.num >= 0)
+
+- macro: never_true
+  condition: (evt.num < 0)
+
+# Per-service rules (allowed processes, writes, ports and destinations) are generated
+# from services/<name>/policy.yaml into secureos_policy_rules.yaml.
 
 - rule: SecureOS Fileless Or Tmp Execution
   desc: Execution from /tmp, /dev/shm or memory (memfd)
@@ -44,15 +50,6 @@
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: CRITICAL
   tags: [secureos, process, mitre_defense_evasion]
-
-- rule: SecureOS Unexpected File Write
-  desc: Write to a path that is not meant to be writable
-  condition: open_write and secureos_container and not secureos_writable_path
-  output: >
-    Unexpected file write in SecureOS container (file=%fd.name exe=%proc.exepath
-    container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
-  priority: ERROR
-  tags: [secureos, filesystem, mitre_persistence]
 
 - rule: SecureOS Sensitive File Read
   desc: Read of credentials or another process environment
@@ -76,14 +73,13 @@
   priority: CRITICAL
   tags: [secureos, syscall, mitre_privilege_escalation]
 
-- rule: SecureOS Outbound From Datastore
-  desc: Outbound connection from a database or Redis (possible exfiltration or C2)
-  condition: >
-    outbound and secureos_container and
-    (container.image.repository endswith "/postgres" or container.image.repository endswith "/redis") and
-    not fd.snet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+- rule: SecureOS Failed Exec
+  desc: >
+    A failed attempt to run a program, e.g. an exploit trying /bin/sh or a download tool
+    that SecureOS images do not contain
+  condition: evt.type in (execve, execveat) and evt.rawres < 0 and secureos_container
   output: >
-    Outbound connection from SecureOS datastore (dest=%fd.sip:%fd.sport exe=%proc.exepath
+    Failed command execution in SecureOS container (args=%evt.args by=%proc.exepath error=%evt.res
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
-  priority: CRITICAL
-  tags: [secureos, network, mitre_exfiltration]
+  priority: ERROR
+  tags: [secureos, process, mitre_execution]

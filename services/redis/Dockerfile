@@ -18,13 +18,15 @@ COPY --from=build /rootfs/ /
 FROM ${REDIS_IMAGE} AS check
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
-RUN harden-check.sh /target /usr/local/bin/redis-server > /hardened.txt
+# Allowed executables come from policy.yaml (anything else fails the build)
+COPY policy.yaml /policy.yaml
+RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# Read by `sentinel status`; keep the list in sync with harden-check.sh above
-LABEL io.secureos.hardened="passed" \
-      io.secureos.allowed-executables="/usr/local/bin/redis-server"
+COPY policy.yaml /etc/secureos/policy.yaml
+# Read by `sentinel status`: set only after harden-check.sh passed
+LABEL io.secureos.hardened="passed"
 USER 999:999
 EXPOSE 6379
 ENTRYPOINT ["/usr/local/bin/redis-server", "/etc/redis/redis.conf"]

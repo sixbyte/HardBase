@@ -4,6 +4,7 @@
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
 //	sentinel status       print the security status of every running container (--json, or service names)
+//	sentinel policy      check or compile service policies (policy.yaml) into Falco rules
 //	sentinel healthcheck  health check (for images without a shell)
 package main
 
@@ -40,10 +41,12 @@ func main() {
 		err = receive()
 	case "healthcheck":
 		err = healthcheck()
+	case "policy":
+		err = policyCmd(os.Args[2:])
 	case "status":
 		err = status(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (run | status | test-event | receive | healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (run | status | policy | test-event | receive | healthcheck)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)

@@ -1,0 +1,15 @@
+# Security policy for the PostgreSQL image. Format reference: policies/README.md
+image: postgres
+description: PostgreSQL on the internal backend network
+executables:
+  - /usr/lib/postgresql/*/bin/postgres      # * = any major version
+  - /usr/lib/postgresql/*/bin/pg_isready
+writable:
+  - /tmp
+  - /var/run/postgresql
+  - /var/lib/postgresql/data
+network:
+  listen:
+    - 5432/tcp
+  connect: []             # a database starts no connections
+  egress: []

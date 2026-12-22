@@ -1,0 +1,16 @@
+# Sample: a typical web server (serves its own content, calls nothing).
+# Copy to services/<name>/policy.yaml and change `image`.
+#
+#   client ──443/80──▶ [web server]      no outbound traffic at all
+#
+image: example-web-server
+executables:
+  - /usr/sbin/nginx
+writable:
+  - /tmp
+network:
+  listen:                  # inbound only: replies on these connections are not outbound traffic
+    - 8443/tcp             # HTTPS (unprivileged port; publish it as 443 in compose)
+    - 8080/tcp             # HTTP, e.g. redirect to HTTPS
+  connect: []              # no other containers
+  egress: []               # no internet: any outbound connection is a detection

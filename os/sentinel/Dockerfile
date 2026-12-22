@@ -11,6 +11,8 @@ ENV CGO_ENABLED=1 GOFLAGS=-trimpath
 ARG LDFLAGS="-s -w -buildid= -linkmode=external -extldflags=-static-pie"
 RUN go vet ./... \
  && go build -buildmode=pie -tags netgo,osusergo -ldflags="${LDFLAGS}" -o /rootfs/app/sentinel .
+# Mount point for the compiled policies (a new named volume inherits this owner)
+RUN mkdir -p /rootfs/etc/secureos/policies && chown 65532:65532 /rootfs/etc/secureos/policies
 
 FROM base AS runtime
 COPY --from=build /rootfs/ /
@@ -18,13 +20,15 @@ COPY --from=build /rootfs/ /
 FROM ${GO_IMAGE} AS check
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
-RUN harden-check.sh /target /app/sentinel > /hardened.txt
+# Allowed executables come from policy.yaml (anything else fails the build)
+COPY policy.yaml /policy.yaml
+RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 FROM runtime
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# Read by `sentinel status`; keep the list in sync with harden-check.sh above
-LABEL io.secureos.hardened="passed" \
-      io.secureos.allowed-executables="/app/sentinel"
+COPY policy.yaml /etc/secureos/policy.yaml
+# Read by `sentinel status`: set only after harden-check.sh passed
+LABEL io.secureos.hardened="passed"
 USER 65532:65532
 EXPOSE 2801
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/app/sentinel", "healthcheck"]

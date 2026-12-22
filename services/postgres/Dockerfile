@@ -16,17 +16,18 @@ FROM base AS runtime
 COPY --from=build /rootfs/ /
 
 FROM ${PG_IMAGE} AS check
-ARG PG_MAJOR
 COPY --from=tools harden-check.sh /usr/local/bin/harden-check.sh
 COPY --from=runtime / /target
-RUN harden-check.sh /target /usr/lib/postgresql/${PG_MAJOR}/bin/postgres /usr/lib/postgresql/${PG_MAJOR}/bin/pg_isready > /hardened.txt
+# Allowed executables come from policy.yaml (anything else fails the build)
+COPY policy.yaml /policy.yaml
+RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 FROM runtime
 ARG PG_MAJOR
 COPY --from=check /hardened.txt /etc/secureos/hardened
-# Read by `sentinel status`; keep the list in sync with harden-check.sh above
-LABEL io.secureos.hardened="passed" \
-      io.secureos.allowed-executables="/usr/lib/postgresql/${PG_MAJOR}/bin/postgres,/usr/lib/postgresql/${PG_MAJOR}/bin/pg_isready"
+COPY policy.yaml /etc/secureos/policy.yaml
+# Read by `sentinel status`: set only after harden-check.sh passed
+LABEL io.secureos.hardened="passed"
 ENV PATH=/usr/lib/postgresql/${PG_MAJOR}/bin PGDATA=/var/lib/postgresql/data
 USER 999:999
 EXPOSE 5432

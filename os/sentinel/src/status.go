@@ -23,23 +23,134 @@ type Check struct {
 }
 
 type ContainerStatus struct {
-	Name           string   `json:"name"`
-	Service        string   `json:"service,omitempty"`
-	Image          string   `json:"image"`
-	State          string   `json:"state"`
-	SecureOSImage  bool     `json:"secureos_image"`
-	BuildCheck     string   `json:"build_check"`
-	Hardening      []Check  `json:"hardening"`
-	AllowedExecs   []string `json:"allowed_executables,omitempty"`
-	ReadOnlyRoot   bool     `json:"read_only_root"`
-	WritablePaths  []string `json:"writable_paths"`
-	Networks       []string `json:"networks"`
-	Published      []string `json:"published_ports,omitempty"`
-	Listening      []string `json:"listening_ports,omitempty"`
-	CanReach       []string `json:"can_reach,omitempty"`
-	ExternalEgress bool     `json:"external_egress"`
-	Detections     []string `json:"detections"`
-	Warnings       int      `json:"warnings"`
+	Name           string      `json:"name"`
+	Service        string      `json:"service,omitempty"`
+	Image          string      `json:"image"`
+	State          string      `json:"state"`
+	SecureOSImage  bool        `json:"secureos_image"`
+	BuildCheck     string      `json:"build_check"`
+	Hardening      []Check     `json:"hardening"`
+	AllowedExecs   []string    `json:"allowed_executables,omitempty"`
+	ReadOnlyRoot   bool        `json:"read_only_root"`
+	WritablePaths  []string    `json:"writable_paths"`
+	Networks       []string    `json:"networks"`
+	Published      []string    `json:"published_ports,omitempty"`
+	Listening      []string    `json:"listening_ports,omitempty"`
+	CanReach       []string    `json:"can_reach,omitempty"`
+	ExternalEgress bool        `json:"external_egress"`
+	Policy         *PolicyView `json:"policy,omitempty"`
+	Detections     []string    `json:"detections"`
+	Warnings       int         `json:"warnings"`
+}
+
+// PolicyView is what the service policy allows, and where the running container differs from it.
+type PolicyView struct {
+	Source   string   `json:"source"`
+	Listen   []string `json:"listen"`
+	Connect  []string `json:"connect"`
+	Egress   []string `json:"egress"`
+	Writable []string `json:"writable"`
+	Notes    []Check  `json:"notes,omitempty"`
+}
+
+func peerString(p Peer) string {
+	var parts []string
+	for _, x := range []string{p.Service, p.Host, p.CIDR} {
+		if x != "" {
+			parts = append(parts, x)
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "any address")
+	}
+	s := strings.Join(parts, " ")
+	if len(p.Ports) > 0 {
+		s += " " + strings.Join(p.Ports, ",")
+	} else {
+		s += " any port"
+	}
+	if p.Note != "" {
+		s += " (" + p.Note + ")"
+	}
+	return s
+}
+
+func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []string) *PolicyView {
+	v := &PolicyView{Source: pol.Source, Listen: pol.Network.Listen, Writable: pol.Writable}
+	for _, p := range pol.Network.Connect {
+		v.Connect = append(v.Connect, peerString(p))
+	}
+	for _, p := range pol.Network.Egress {
+		v.Egress = append(v.Egress, peerString(p))
+	}
+	note := func(status, name, detail string) { v.Notes = append(v.Notes, Check{status, name, detail}) }
+	// ports the image exposes but the policy does not list
+	allowed := map[string]bool{}
+	for _, l := range pol.Network.Listen {
+		if ps, err := parsePort(l); err == nil {
+			allowed[fmt.Sprintf("%d/%s", ps.Port, ps.Proto)] = true
+		}
+	}
+	for p := range ci.Config.ExposedPorts {
+		if !allowed[p] {
+			note("warn", "exposed port not in policy", p+" (listening on it will be detected)")
+		}
+	}
+	// containers the network lets it reach but the policy does not allow
+	ok := map[string]bool{}
+	for _, p := range pol.Network.Connect {
+		if p.Service != "" {
+			ok[p.Service] = true
+		}
+	}
+	anyPrivate := false
+	for _, p := range pol.Network.Connect {
+		if p.Service == "" {
+			anyPrivate = true
+		}
+	}
+	for _, peer := range peers {
+		if !ok[peer] && !anyPrivate {
+			note("info", "reachable but not allowed", peer+" (the network permits it; a connection is detected)")
+		}
+	}
+	for svc := range ok {
+		found := false
+		for _, peer := range peers {
+			if peer == svc {
+				found = true
+			}
+		}
+		if !found {
+			note("info", "allowed but not reachable", svc+" (not on a shared network or not running)")
+		}
+	}
+	if len(pol.Network.Egress) > 0 && !st.ExternalEgress {
+		note("info", "egress allowed but blocked", "only internal networks; the internet is unreachable anyway")
+	}
+	// writable mounts the policy does not cover
+	for _, m := range ci.Mounts {
+		if m.RW && !pathCovered(pol.Writable, m.Destination) {
+			note("warn", "writable mount not in policy", m.Destination+" (writes will be detected)")
+		}
+	}
+	for d := range ci.HostConfig.Tmpfs {
+		if !pathCovered(pol.Writable, d) {
+			note("warn", "tmpfs not in policy", d+" (writes will be detected)")
+		}
+	}
+	sort.Slice(v.Notes, func(i, j int) bool { return v.Notes[i].Detail < v.Notes[j].Detail })
+	return v
+}
+
+func pathCovered(list []string, p string) bool {
+	for _, w := range list {
+		w = strings.TrimSuffix(w, "/")
+		if p == w || strings.HasPrefix(p, w+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 type StatusReport struct {
@@ -141,12 +252,19 @@ func status(args []string) error {
 		"min_severity":   envOr("MIN_SEVERITY", "info"),
 	}}
 
+	policies := readPolicyBundle(envOr("SECUREOS_POLICY_DIR", "/etc/secureos/policies"))
+	if policies == nil {
+		rep.Monitoring["policies"] = "none loaded (policy service not run?)"
+	} else {
+		rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (services/*/policy.yaml)", len(policies))
+	}
+
 	for _, ci := range infos {
 		name := displayName(ci)
 		if len(filter) > 0 && !matchesAny(ci, filter) {
 			continue
 		}
-		rep.Containers = append(rep.Containers, buildStatus(ci, name, managed(ci.Config.Image), falco, netByName, members))
+		rep.Containers = append(rep.Containers, buildStatus(ci, name, managed(ci.Config.Image), falco, netByName, members, policyFor(policies, ci.Config.Image)))
 	}
 	sort.Slice(rep.Containers, func(i, j int) bool {
 		a, b := rep.Containers[i], rep.Containers[j]
@@ -192,7 +310,7 @@ func outputsSummary() string {
 	return strings.Join(o, ", ")
 }
 
-func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string) ContainerStatus {
+func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string, pol *Policy) ContainerStatus {
 	hc := ci.HostConfig
 	st := ContainerStatus{Name: name, Service: ci.Config.Labels["com.docker.compose.service"], Image: ci.Config.Image,
 		State: ci.State.Status, SecureOSImage: managed, ReadOnlyRoot: hc.ReadonlyRootfs}
@@ -205,8 +323,10 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	default:
 		st.BuildCheck = "not a SecureOS-checked image"
 	}
-	if e := ci.Config.Labels["io.secureos.allowed-executables"]; e != "" {
-		st.AllowedExecs = strings.Fields(e)
+	if pol != nil {
+		st.AllowedExecs = pol.Executables
+	} else if e := ci.Config.Labels["io.secureos.allowed-executables"]; e != "" {
+		st.AllowedExecs = strings.Split(e, ",")
 	}
 
 	// --- hardening ---
@@ -322,6 +442,19 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 		st.CanReach = append(st.CanReach, r)
 	}
 	sort.Strings(st.CanReach)
+	peerSet := map[string]bool{}
+	for n := range ci.NetworkSettings.Networks {
+		for _, m := range members[n] {
+			if m != name {
+				peerSet[m] = true
+			}
+		}
+	}
+	var peers []string
+	for p := range peerSet {
+		peers = append(peers, p)
+	}
+	sort.Strings(peers)
 	for p, bs := range hc.PortBindings {
 		for _, b := range bs {
 			st.Published = append(st.Published, fmt.Sprintf("%s:%s -> %s", orDash(b.HostIP, "0.0.0.0"), b.HostPort, p))
@@ -344,14 +477,26 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 			f = ""
 		}
 		st.Detections = append(st.Detections,
-			"process outside allowed executables -> critical"+f,
+			"failed command execution (e.g. /bin/sh, which the image does not have) -> error"+f,
 			"execution from /tmp, /dev/shm or memfd -> critical"+f,
-			"file write outside writable paths -> error"+f,
 			"read of service-account tokens or another process's environ -> error"+f,
 			"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)
-		img := ci.Config.Image
-		if strings.Contains(img, "/postgres") || strings.Contains(img, "/redis") {
-			st.Detections = append(st.Detections, "outbound connection to a non-private address -> critical"+f)
+		if pol != nil {
+			st.Policy = policyView(pol, &st, ci, peers)
+			st.Detections = append(st.Detections,
+				"process outside policy executables -> critical"+f,
+				"file write outside policy writable paths -> error"+f,
+				"listening on a port not in policy listen -> critical"+f,
+				"connection to a container / private address not in policy connect -> error"+f,
+				"connection to the internet not in policy egress -> critical"+f)
+			for _, n := range st.Policy.Notes {
+				if n.Status == "warn" {
+					st.Warnings++
+				}
+			}
+		} else {
+			st.Detections = append(st.Detections,
+				"no policy.yaml for this image: only outbound internet connections are reported -> warning"+f)
 		}
 	} else {
 		st.Detections = append(st.Detections, "docker exec into this container -> medium")
@@ -385,6 +530,7 @@ func printReport(r StatusReport) {
 	fmt.Fprintf(w, "Monitoring\n")
 	fmt.Fprintf(w, "  sentinel rules : %s\n", r.Monitoring["sentinel_rules"])
 	fmt.Fprintf(w, "  Falco          : %s\n", r.Monitoring["falco"])
+	fmt.Fprintf(w, "  policies       : %s\n", r.Monitoring["policies"])
 	fmt.Fprintf(w, "  outputs        : %s (min severity %s)\n", r.Monitoring["outputs"], r.Monitoring["min_severity"])
 	total := 0
 	for _, c := range r.Containers {
@@ -442,6 +588,17 @@ func printReport(r StatusReport) {
 			fmt.Fprintf(w, "    internet   : blocked\n")
 		}
 
+		if p := c.Policy; p != nil {
+			fmt.Fprintf(w, "  Policy (%s)\n", p.Source)
+			fmt.Fprintf(w, "    listen      : %s\n", orDash(strings.Join(p.Listen, ", "), "none (any listening port is detected)"))
+			fmt.Fprintf(w, "    connect to  : %s\n", orDash(strings.Join(p.Connect, "; "), "none (any connection to a container is detected)"))
+			fmt.Fprintf(w, "    internet    : %s\n", orDash(strings.Join(p.Egress, "; "), "none (any outbound connection is detected)"))
+			fmt.Fprintf(w, "    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports\n")
+			for _, n := range p.Notes {
+				mark := map[string]string{"ok": "[ OK ]", "warn": "[WARN]", "info": "[INFO]"}[n.Status]
+				fmt.Fprintf(w, "    %s %s: %s\n", mark, n.Name, n.Detail)
+			}
+		}
 		fmt.Fprintf(w, "  Detection (what gets reported)\n")
 		for _, d := range c.Detections {
 			fmt.Fprintf(w, "    - %s\n", d)

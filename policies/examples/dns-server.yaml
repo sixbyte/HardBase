@@ -1,0 +1,22 @@
+# Sample: a DNS server (e.g. a caching resolver) for other containers or hosts.
+#
+#   clients ──53/udp, 53/tcp──▶ [dns server] ──53/udp, 53/tcp──▶ upstream resolvers
+#
+# UDP has no connections. Answers to clients are sent from the listening port 53/udp,
+# so they are recognised as replies and not reported as outbound traffic.
+# Queries to the upstream resolvers start from this server, so they are declared in egress.
+image: example-dns-server
+executables:
+  - /usr/sbin/unbound
+writable:
+  - /tmp
+network:
+  listen:
+    - 5353/udp             # unprivileged ports; publish them as 53 in compose
+    - 5353/tcp
+  connect: []
+  egress:
+    - cidr: 1.1.1.1/32
+      ports: [53/udp, 53/tcp, 853/tcp]   # 853 = DNS over TLS
+    - cidr: 8.8.8.8/32
+      ports: [53/udp, 53/tcp, 853/tcp]

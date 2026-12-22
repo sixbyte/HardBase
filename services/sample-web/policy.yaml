@@ -1,0 +1,17 @@
+# Security policy for the sample web app. Format reference: policies/README.md
+image: sample-web
+description: Sample Go web app behind nginx
+executables:
+  - /app/web
+  - /app/healthcheck
+writable:
+  - /tmp
+network:
+  listen:
+    - 8080/tcp
+  connect:
+    - service: db
+      ports: [5432/tcp]
+    - service: redis
+      ports: [6379/tcp]
+  egress: []

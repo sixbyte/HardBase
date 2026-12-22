@@ -1,0 +1,13 @@
+# Security policy for your service: fill in every TODO.
+# Used by the build (allowed executables), by Falco (detections) and by `make status`.
+# Format reference: policies/README.md. Samples: policies/examples/
+image: TODO-name            # last part of the image name: secureos/<this>
+executables:
+  - /usr/sbin/TODO-server    # TODO: every executable in the image (shell globs allowed)
+writable:
+  - /tmp                    # TODO: tmpfs and volumes the service writes to
+network:
+  listen:
+    - 8080/tcp              # TODO: ports clients connect to
+  connect: []               # TODO: other containers it calls, e.g. {service: db, ports: [5432/tcp]}
+  egress: []                # TODO: internet destinations; empty = any is detected

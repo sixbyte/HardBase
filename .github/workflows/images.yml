@@ -2,7 +2,7 @@ name: images
 
 on:
   pull_request:
-    paths: ["os/**", "services/**", "examples/**", "templates/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
+    paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
   push:
     branches: [main]
     paths: ["os/**", "services/**", "compose.yaml", "Makefile", ".github/workflows/images.yml"]
@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: make lint
       - run: make build
+      - run: make policy-check
       - run: cd examples/full-stack && docker compose build
       - run: make scan
       - run: make smoke

@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging status example-status
+.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging status example-status policy policy-check
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -43,3 +43,10 @@ status:           ## Show the security status of every running container (top-le
 	docker compose exec sentinel /app/sentinel status $(ARGS)
 example-status:   ## Same as status, for the full-stack example
 	cd $(EXAMPLE) && docker compose exec sentinel /app/sentinel status $(ARGS)
+
+policy:           ## Recompile policy.yaml files after editing them, and reload Falco if it runs
+	docker compose run --rm --no-deps policy
+	-docker compose restart falco 2>/dev/null
+policy-check:     ## Validate every policy.yaml and sample policy (needs the sentinel image: make build)
+	docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) \
+	  policy check /src/services /src/os/sentinel $(addprefix /src/,$(wildcard policies/examples/*.yaml))

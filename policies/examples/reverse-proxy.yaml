@@ -1,0 +1,25 @@
+# Sample: a reverse proxy in front of application containers.
+#
+#   client ──8080──▶ [proxy] ──8080──▶ app
+#                            ──9000──▶ api
+#
+# Only the upstream ports are allowed. Which containers are reachable at all is
+# decided by the compose networks; `make status` shows both side by side.
+image: example-reverse-proxy
+executables:
+  - /usr/sbin/nginx
+writable:
+  - /tmp
+network:
+  listen:
+    - 8080/tcp
+  connect:
+    - service: app
+      ports: [8080/tcp]
+    - service: api
+      ports: [9000/tcp]
+  egress: []               # a proxy to internal upstreams never needs the internet
+  # If it proxies to an external API, allow exactly that:
+  # egress:
+  #   - host: api.example.com
+  #     ports: [443/tcp]

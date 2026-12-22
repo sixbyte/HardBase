@@ -7,6 +7,7 @@ A template repository for building **minimal, hardened container images** for Do
 - **Minimal OS images**: `base-static` (~1 MB) and `base-glibc` (~23 MB). No shell, no package manager, no coreutils, non-root by default.
 - **Hardening enforced at build time**: every service image goes through `harden-check.sh`. The build fails if the image contains a shell, a package manager, setuid files, world-writable paths or executables you did not allow.
 - **Hardening enforced at run time**: read-only root, all capabilities dropped, `no-new-privileges`, resource limits.
+- **Service policies**: a `policy.yaml` per service lists what it may execute, write, listen on and connect to. It fails the build on unexpected executables and becomes Falco rules that report anything else, such as an nginx that suddenly connects out.
 - **One-command security status**: `make status` lists the hardening, allowed processes, writable paths, network reachability and detection rules of every container.
 - **sentinel**: a monitoring agent that reports container start/stop, `exec` into containers, hardening violations and (optionally) Falco kernel-level detections to stdout, syslog (RFC 5424) and SIEM webhooks.
 - **Ready-made services**: nginx, PostgreSQL, Redis and a sample web app, enabled by uncommenting a block in `compose.yaml`.
@@ -97,7 +98,7 @@ sequenceDiagram
 | `services/` | Hardened service definitions: `nginx`, `postgres`, `redis`, `sample-web` |
 | `templates/` | Dockerfile templates for your own services |
 | `examples/full-stack/` | A complete stack with every service enabled, plus the log output test |
-| `policies/` | Falco rules for SecureOS; seccomp and workload profiles (planned) |
+| `policies/` | Policy format and samples, Falco rules for SecureOS; seccomp and workload profiles (planned) |
 | `.github/workflows/` | CI, weekly rebuild, daily vulnerability scan |
 
 ## Adding nginx, PostgreSQL and Redis
@@ -108,8 +109,8 @@ Open `compose.yaml` and uncomment the block of each service you want. Each block
 | --- | --- | --- |
 | nginx | `nginx`, network `frontend` | ~42 MB |
 | Sample web app | `web`, networks `frontend` and `backend` | ~22 MB |
-| PostgreSQL 17 | `db`, `db-init`, `secrets-init`, network `backend`, the `volumes:` section | ~130 MB (official image: ~670 MB) |
-| Redis 8 | `redis`, `secrets-init`, network `backend`, the `volumes:` section | ~79 MB |
+| PostgreSQL 17 | `db`, `db-init`, `secrets-init`, network `backend`, volumes `db-data`, `db-secrets`, `redis-secrets` | ~130 MB (official image: ~670 MB) |
+| Redis 8 | `redis`, `secrets-init`, network `backend`, volumes `redis-data`, `redis-secrets`, `db-secrets` | ~79 MB |
 
 Then run `docker compose up -d` again. Passwords for PostgreSQL and Redis are generated on first start and stored in per-service volumes. The distroless database image has no shell, so `initdb` runs once in a short-lived `db-init` container based on the official image. Only the hardened image keeps running.
 
@@ -143,7 +144,7 @@ Every service uses the same 4-stage Dockerfile:
 
 1. **build**: a regular image with a shell and apt. Install, compile and configure as you like. Nothing from this stage is shipped.
 2. **runtime**: `FROM base` (the minimal OS) plus only the files you copy in.
-3. **check**: runs `harden-check.sh` on the runtime filesystem with the list of executables you allow. Any violation fails the build.
+3. **check**: runs `harden-check.sh` on the runtime filesystem with the executables listed in the service's `policy.yaml`. Any violation fails the build.
 4. **final**: the runtime image plus the check result in `/etc/secureos/hardened`, running as non-root.
 
 Steps:
@@ -151,7 +152,7 @@ Steps:
 1. Pick a starting point.
    - Your own Go, Rust or C app: `templates/static-app/`
    - Existing software (apt packages or an official image): `templates/dynamic-app/`, or copy the closest of `services/nginx`, `services/postgres` and `services/redis`
-2. Copy it to `services/<name>/` and fill in the `TODO`s. For existing software, list its executables and config files in the `collect.sh` call; their shared libraries are found and copied automatically.
+2. Copy it (Dockerfile and `policy.yaml`) to `services/<name>/` and fill in the `TODO`s. Start `policy.yaml` from the closest sample in `policies/examples/`. For existing software, list its executables and config files in the `collect.sh` call; their shared libraries are found and copied automatically.
 3. Add the service to `compose.yaml` (copy the `nginx` block and change the names):
    ```yaml
    myservice:
@@ -166,7 +167,7 @@ Steps:
    ```
 4. Declare everything that must be writable as a `tmpfs` or a volume. If the software really needs a capability, add only that one with `cap_add`, and allow it for sentinel with the label `secureos.allow-caps: "NAME"`.
 5. Run `docker compose up -d --build`. If the hardening check fails, the error names the file that must not be in the runtime image.
-6. Add the service's executables to `secureos_allowed_binaries` in `policies/falco/secureos_rules.yaml`, and the service to the CI matrix in `.github/workflows/images.yml`.
+6. Run `make policy-check` and `make status` to confirm the policy matches the running container, and add the service to the CI matrix in `.github/workflows/images.yml`.
 
 When porting existing software:
 
@@ -229,6 +230,43 @@ Steps for a production host:
 6. **Confirm.** `make status` shows the hardening, network and file rules of every running container, and `docker compose run --rm --no-deps sentinel test-event` proves that your SIEM receives events.
 7. **Stay updated.** The weekly rebuild and daily scan publish new images; update `TAG` and repeat step 5.
 
+## Service policies: what each service may do
+
+Each service has a `policy.yaml` next to its Dockerfile, written before the build. It lists the executables, writable paths, listening ports and allowed connections of the service. The same file is used to fail the build on unexpected executables, to generate Falco detection rules, and to show the rules in `make status`.
+
+```yaml
+# services/nginx/policy.yaml
+image: nginx
+executables: [/usr/sbin/nginx]
+writable: [/tmp]
+network:
+  listen: [8080/tcp]          # inbound only
+  connect:                    # reverse proxy upstream
+    - service: web
+      ports: [8080/tcp]
+  egress: []                  # no internet: any outbound connection is reported
+```
+
+```mermaid
+flowchart LR
+    pol["policy.yaml"] -->|"executables"| build["build<br/>harden-check.sh"]
+    pol -->|"docker compose up<br/>(policy service)"| rules["Falco rules"]
+    rules --> falco["Falco"] -->|"anything outside the policy"| sentinel["sentinel"] --> siem["syslog / SIEM"]
+    pol --> status["make status"]
+```
+
+| Reported | Rule | Severity |
+| --- | --- | --- |
+| A program outside `executables`, or a failed attempt to run one (e.g. `/bin/sh`) | Unexpected Process / Failed Exec | critical / error |
+| A write outside `writable` | Unexpected File Write | error |
+| A port opened that is not in `listen` (bind shell) | Unexpected Listen | critical |
+| A connection to a container or private address not in `connect` | Unexpected Internal Connection | error |
+| A connection to the internet not in `egress` | Unexpected Egress | critical |
+
+Always allowed: Docker's embedded DNS (127.0.0.11), so containers can resolve each other by name, and replies to inbound traffic, including UDP answers sent from a `listen` port. Data hidden inside DNS queries cannot be detected from the destination alone.
+
+These detections need Falco (`docker compose --profile falco up -d`). After editing a policy, run `make policy`; check all policies with `make policy-check`. The full format, how UDP and DNS are handled, and samples for a web server, a reverse proxy, a DNS client and a DNS server are in [policies/README.md](policies/README.md).
+
 ## Security monitoring and log output
 
 sentinel runs with the OS layer and reports these events:
@@ -238,7 +276,7 @@ sentinel runs with the OS layer and reports these events:
 | `container.start` / `stop` / `die` / `restart` / `oom` / `unhealthy` | info to medium | Docker events |
 | `detection.container_exec`: `docker exec` into a container (health checks are ignored) | high for SecureOS images | Docker events |
 | `detection.hardening_violation`: a SecureOS image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
-| `detection.runtime`: unexpected process, fileless execution, unexpected write, credential read, privileged syscall, outbound traffic from a datastore | medium to critical | Falco (optional) |
+| `detection.runtime`: anything outside the service policy (process, write, listening port, internal connection, internet connection), failed command execution, fileless execution, credential read, privileged syscall | warning to critical | Falco (optional) |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info to medium | sentinel |
 | `audit.status_viewed`: someone ran `sentinel status` | info | Docker events |
 
@@ -309,6 +347,11 @@ Example (abridged):
     networks   : secureos-example_frontend (external egress allowed)
     published  : 127.0.0.1:8080 -> 8080/tcp
     can reach  : web via secureos-example_frontend
+  Policy (services/nginx/policy.yaml)
+    listen      : 8080/tcp
+    connect to  : web 8080/tcp
+    internet    : none (any outbound connection is detected)
+    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports
   Detection (what gets reported)
     - docker exec into this container -> high
     - process outside allowed executables -> critical  (Falco not running: rule inactive)
@@ -319,7 +362,8 @@ Example (abridged):
 | --- | --- |
 | Hardening | The container's runtime settings (`docker inspect`): user, read-only root, capabilities, `no-new-privileges`, privileged, host namespaces, Docker socket, seccomp, AppArmor, limits |
 | Build check | Label `io.secureos.hardened=passed`, set only in the final stage after `harden-check.sh` succeeded |
-| Processes | Label `io.secureos.allowed-executables`, the same list given to `harden-check.sh` |
+| Processes | `executables` of the service's `policy.yaml`, the same list `harden-check.sh` checked at build time |
+| Policy | The service's `policy.yaml` (listen, connect, egress), plus notes where the running container differs: an exposed port or writable mount the policy does not list, or a container the network can reach but the policy does not allow |
 | Files | Read-only root plus every tmpfs and volume, with its mode |
 | Network | Networks (internal or with egress), published ports, listening ports and which containers share a network |
 | Detection | The sentinel rules and, when the `falco` profile is running, the Falco rules that apply to the container |
@@ -355,6 +399,7 @@ Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repos
 | `make scan` | Trivy on every image |
 | `make smoke` | Start the example and check that it answers |
 | `make test-logging` | Log output test |
+| `make policy` / `make policy-check` | Recompile service policies (and reload Falco) / validate every policy |
 | `make status` / `make example-status` | Security status of every running container (`ARGS="--json"` or service names) |
 
 ## Roadmap

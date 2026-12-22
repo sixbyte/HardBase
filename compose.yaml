@@ -72,6 +72,20 @@ services:
     networks: [monitor]
     restart: unless-stopped
 
+  # Compiles every policy.yaml (services/*/, os/sentinel/) into Falco rules and the bundle
+  # shown by `make status`. Runs once on `up`; after editing a policy run `make policy`.
+  policy:
+    <<: *hardening
+    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/secureos/policies", "/src/services", "/src/os/sentinel"]
+    volumes:
+      - ./services:/src/services:ro
+      - ./os/sentinel/policy.yaml:/src/os/sentinel/policy.yaml:ro
+      - policy:/etc/secureos/policies
+    network_mode: none
+    healthcheck: { disable: true }
+    restart: "no"
+
   sentinel:
     <<: *hardening
     image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
@@ -98,8 +112,11 @@ services:
       SECUREOS_IMAGE_PREFIXES: ${SECUREOS_IMAGE_PREFIXES:-secureos/,ghcr.io/sixbyte/secureos/}
     mem_limit: 64m
     cpus: 0.5
+    volumes:
+      - policy:/etc/secureos/policies:ro
     networks: [monitor, egress]
     depends_on:
+      policy: { condition: service_completed_successfully }
       docker-proxy: { condition: service_started }
       log-receiver: { condition: service_started, required: false }
 
@@ -117,6 +134,7 @@ services:
       - /etc:/host/etc:ro
       - ./policies/falco/secureos_rules.yaml:/etc/falco/rules.d/secureos_rules.yaml:ro
       - ./policies/falco/secureos-output.yaml:/etc/falco/config.d/secureos-output.yaml:ro
+      - policy:/etc/falco/secureos-policy:ro   # rules generated from policy.yaml
     networks: [monitor]
     depends_on: [sentinel]
     restart: unless-stopped
@@ -265,8 +283,9 @@ networks:
   # backend:                     # web, db, redis
   #   internal: true             # the data tier cannot reach the outside
 
-# volumes:                       # uncomment together with db / redis
-#   db-data: {}
-#   db-secrets: {}
-#   redis-data: {}
-#   redis-secrets: {}
+volumes:
+  policy: {}                     # compiled service policies
+  # db-data: {}                  # uncomment together with db / redis
+  # db-secrets: {}
+  # redis-data: {}
+  # redis-secrets: {}
