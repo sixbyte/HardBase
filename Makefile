@@ -49,4 +49,4 @@ policy:           ## Recompile policy.yaml files after editing them, and reload 
 	-docker compose restart falco 2>/dev/null
 policy-check:     ## Validate every policy.yaml and sample policy (needs the sentinel image: make build)
 	docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) \
-	  policy check /src/services /src/os/sentinel $(addprefix /src/,$(wildcard policies/examples/*.yaml))
+	  policy check -host /src/policies/host.yaml /src/services /src/os/sentinel $(addprefix /src/,$(wildcard policies/examples/*.yaml))

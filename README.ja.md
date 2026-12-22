@@ -265,6 +265,8 @@ flowchart LR
 
 常に許可されるもの：Docker の内蔵 DNS（127.0.0.11。コンテナ同士の名前解決に使います）と、受信した通信への応答（`listen` のポートから返す UDP の応答を含む）。DNS の問い合わせに紛れ込ませたデータの持ち出しは、宛先だけでは検知できません。
 
+サーバ本体（ホスト）は `policies/host.yaml` で監視します。外へ通信してよいホストのプロセス（イメージの取得、パッケージ更新、DNS、時刻同期）を列挙し、それ以外のホストからの外向き通信を検知します。
+
 これらの検知には Falco が必要です（`docker compose --profile falco up -d`）。ポリシーを編集したら `make policy` を、全ポリシーの検証は `make policy-check` を実行します。書式の詳細、UDP と DNS の扱い、Web サーバ・リバースプロキシ・DNS クライアント・DNS サーバのサンプルは [policies/README.md](policies/README.md) にあります。
 
 ## セキュリティ監視とログ出力

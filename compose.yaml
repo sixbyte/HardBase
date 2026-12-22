@@ -72,14 +72,15 @@ services:
     networks: [monitor]
     restart: unless-stopped
 
-  # Compiles every policy.yaml (services/*/, os/sentinel/) into Falco rules and the bundle
+  # Compiles every policy.yaml (services/*/, os/sentinel/) and policies/host.yaml into Falco rules and the bundle
   # shown by `make status`. Runs once on `up`; after editing a policy run `make policy`.
   policy:
     <<: *hardening
     image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
-    command: ["policy", "compile", "-root", "/src", "-o", "/etc/secureos/policies", "/src/services", "/src/os/sentinel"]
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/secureos/policies", "-host", "/src/policies/host.yaml", "/src/services", "/src/os/sentinel"]
     volumes:
       - ./services:/src/services:ro
+      - ./policies/host.yaml:/src/policies/host.yaml:ro
       - ./os/sentinel/policy.yaml:/src/os/sentinel/policy.yaml:ro
       - policy:/etc/secureos/policies
     network_mode: none

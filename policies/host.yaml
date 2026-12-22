@@ -1,0 +1,33 @@
+# Host policy: which processes on the server itself (outside containers) may connect out.
+# Compiled into Falco rules by the `policy` service together with services/*/policy.yaml.
+# Needs Falco (`docker compose --profile falco up -d`). After editing: `make policy`.
+#
+# Hosts change more than images (package updates, agents, admin tools), so alerts are
+# WARNING by default. Start with this list, watch the alerts for a few days, add what is
+# legitimate, then raise the priority.
+enabled: true
+priority: WARNING
+egress:                              # connections to public addresses
+  - processes: [dockerd, containerd, containerd-shim*]
+    ports: [443/tcp]
+    note: image pulls from registries
+  - processes: [http, https, apt, apt-get, unattended-upgr*, dnf, yum, packagekitd]
+    ports: [80/tcp, 443/tcp]
+    note: OS package updates
+  - processes: [systemd-resolve*, dnsmasq, unbound, named]
+    ports: [53/udp, 53/tcp, 853/tcp]
+    note: name resolution
+  - processes: [chronyd, ntpd, systemd-timesyn*]
+    ports: [123/udp]
+    note: time sync
+  - processes: [falco, falcoctl]
+    ports: [443/tcp]
+    note: Falco rule and driver downloads
+  # - processes: [sshd]              # outgoing SSH is unusual; incoming SSH needs nothing here
+  # - processes: [my-backup-agent]
+  #   host: backup.example.com
+  #   ports: [443/tcp]
+# connect:                           # uncomment to also check connections to private addresses
+#   - processes: [sshd]
+#   - cidr: 10.0.0.0/8
+#     ports: [514/udp, 6514/tcp]     # syslog / SIEM

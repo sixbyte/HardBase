@@ -265,6 +265,8 @@ flowchart LR
 
 Always allowed: Docker's embedded DNS (127.0.0.11), so containers can resolve each other by name, and replies to inbound traffic, including UDP answers sent from a `listen` port. Data hidden inside DNS queries cannot be detected from the destination alone.
 
+The server itself is covered by `policies/host.yaml`, which lists the host processes allowed to connect out (image pulls, package updates, DNS, time sync); any other outbound connection from the host is reported.
+
 These detections need Falco (`docker compose --profile falco up -d`). After editing a policy, run `make policy`; check all policies with `make policy-check`. The full format, how UDP and DNS are handled, and samples for a web server, a reverse proxy, a DNS client and a DNS server are in [policies/README.md](policies/README.md).
 
 ## Security monitoring and log output
