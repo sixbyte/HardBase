@@ -1,6 +1,6 @@
 # SecureOS
 
-[English](README.md)
+[English](README.md) · AI コーディングエージェント向け：[AGENTS.md](AGENTS.md)
 
 Docker / Kubernetes 向けに、**最小構成で硬化済みのコンテナイメージ**を作るためのテンプレートリポジトリです。検知ログとコンテナの起動停止ログを syslog や SIEM へ送る**セキュリティ監視**も組み込まれています。
 

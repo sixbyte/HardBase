@@ -1,0 +1,112 @@
+# AGENTS.md
+
+Instructions for AI coding agents (Claude Code, Codex, Cursor, ...) working in this repository.
+Humans: see [README.md](README.md). This file is the short, ordered version with the rules and checks.
+
+## What this repository is
+
+A template for building minimal, hardened container images and running them with security monitoring.
+
+- `os/` is the OS layer: `base-static`, `base-glibc` (distroless bases), `sentinel` (Go monitor), `tools/` (build scripts).
+- `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
+- `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
+- `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
+- `policies/` holds the policy format and samples, Falco rules and `host.yaml`.
+
+Users only run `docker compose up -d`. Keep it that way: every setup step must work from compose.
+
+## Task 1: set up a server
+
+Requirements: Linux, Docker Engine 24+ with Compose v2.24+, `make`, `curl`.
+Falco (optional, needed for policy detections) also needs a kernel with eBPF/BTF (5.8+) and permission to run a privileged container.
+
+```sh
+git clone <repo> && cd secureos
+touch .env                            # settings go here, see below
+docker compose up -d                  # builds the OS images + sentinel, compiles policies, starts monitoring
+docker compose --profile falco up -d  # optional: kernel-level detection
+make status                           # every check of sentinel should be [ OK ]
+```
+
+`.env` settings (all optional):
+
+| Variable | Use |
+| --- | --- |
+| `SYSLOG_ADDR` | `udp://host:514`, `tcp://host:514`, `tls://host:6514` |
+| `WEBHOOK_URL`, `WEBHOOK_AUTH`, `WEBHOOK_FORMAT` | SIEM HTTP ingestion (`raw` or `splunk-hec`) |
+| `MIN_SEVERITY` | `info` (default) ... `critical` |
+| `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/secureos`, a git SHA) |
+| `APT_UPGRADE=0`, `BUILDER_IMAGE=golang:1.27-trixie` | Only when the build cannot reach deb.debian.org |
+
+Production hosts do not build: set `REGISTRY` and `TAG`, then `docker compose pull && docker compose up -d --no-build`.
+
+## Task 2: add a service
+
+Do these steps in order. Do not skip the checks.
+
+1. **Pick a base.** Run `ldd <binary>` in the build image. "not a dynamic executable" → `base-static` and `templates/static-app/`. Otherwise → `base-glibc` and `templates/dynamic-app/` (or copy the closest of `services/nginx`, `services/postgres`, `services/redis`).
+2. **Copy** the template's `Dockerfile` and `policy.yaml` to `services/<name>/`. Replace every `TODO`.
+3. **Dockerfile** (4 stages, keep their order and names):
+   - `build`: install / compile anything. Put runtime files under `/rootfs` at their final paths. For existing software use `collect.sh /rootfs <executables> <config files>`; it copies shared libraries automatically.
+   - `runtime`: `FROM base` + `COPY --from=build /rootfs/ /`. Nothing else.
+   - `check`: `harden-check.sh --policy /policy.yaml /target`. Do not remove it or pass extra arguments to make it pass.
+   - final: `FROM runtime`, copy `/hardened.txt` and `policy.yaml`, `LABEL io.secureos.hardened="passed"`, non-root `USER`, exec-form `ENTRYPOINT`.
+4. **policy.yaml** (format: [policies/README.md](policies/README.md), samples: `policies/examples/`):
+   - `image`: the last part of the image name (`secureos/<image>`).
+   - `executables`: every executable file in the image. Must match what the Dockerfile puts in `/rootfs`.
+   - `writable`: every tmpfs and volume path the service writes to.
+   - `network.listen`: ports it accepts traffic on. `connect`: containers / private addresses it calls (with ports). `egress`: internet destinations; `[]` if none.
+   - Docker DNS (127.0.0.11) and replies on `listen` ports are always allowed; do not add them.
+5. **compose.yaml**: copy the `nginx` block, change names, set `base: service:base-static|base-glibc`, declare every writable path as `tmpfs` or a volume, put data stores on the `internal: true` network. Add a commented-out block to the top `compose.yaml` and a live one to `examples/full-stack/compose.yaml`.
+6. **CI**: add `{ image, base, dir }` to the `publish-services` matrix in `.github/workflows/images.yml` and the image to the matrix in `.github/workflows/scan.yml`.
+7. **Verify** (next section).
+
+## Done means all of these pass
+
+```sh
+make lint                      # hadolint, no findings
+make build                     # OS layer builds
+cd examples/full-stack && docker compose up -d --build --wait && cd -   # every service healthy; build includes harden-check
+make policy-check              # every policy.yaml + host.yaml + samples valid
+make example-status            # your service: Hardening all [ OK ], no [WARN] under Policy (docker-proxy WARNs are expected)
+make smoke                     # example answers on 127.0.0.1:8080
+make test-logging              # 12 OK lines, "Log output test: all passed"
+make scan                      # no fixable HIGH/CRITICAL (needs network)
+```
+
+Report which of these you ran and their result. If Falco cannot run in your environment, say so: policy rules are then only load-validated, not tested.
+
+## Rules
+
+- Never add a shell, package manager, `curl`/`wget`, or setuid file to a runtime image. If software "needs" a shell entrypoint, replace it with config files and flags; do shell-based init in a one-shot container from the official image (see `db-init`).
+- Never weaken a check to make a build pass: no editing `harden-check.sh` lists, no `privileged`, no `cap_add` without `secureos.allow-caps`, no `read_only: false`, no `user: root`.
+- Keep `policy.yaml` and the Dockerfile in sync. A new executable needs both.
+- Do not `docker exec` into SecureOS containers to inspect them: it raises a high-severity detection. Use `make status` (logged as info) or `docker compose logs`.
+- After editing any `policy.yaml` or `policies/host.yaml` on a running system: `make policy`.
+- Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
+- Pin new images and Actions by version; Renovate keeps them updated.
+- Never commit `.env` or anything under `compose/secrets/`.
+
+## Common failures
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `HARDEN-CHECK FAIL: unexpected executables: /x` | `/x` is in the image but not in `policy.yaml` `executables`. Remove it from `/rootfs` or, if needed, add it to the policy. |
+| `HARDEN-CHECK FAIL: forbidden binary: /usr/bin/sh` | A shell got copied (often via `collect.sh` of a directory). Copy only the files you need. |
+| `exec /app/x: no such file or directory` | Dynamic binary on `base-static`, or a Go binary built with `-buildmode=pie` and `CGO_ENABLED=0`. Use `base-glibc`, or build static-pie as in `services/sample-web`. |
+| `Read-only file system` at start | A path the service writes to is missing from compose `tmpfs`/volumes (and from `writable`). |
+| `policy` service exits 1, sentinel does not start | Invalid `policy.yaml`. The log (`docker compose logs policy`) names the file and field. |
+| `apt-get update` fails during build | No access to deb.debian.org: `APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie`. |
+| Falco: `unable to configure the libpman state` | The environment does not allow eBPF (some VMs, containers, CI). Run Falco on a regular Linux host. |
+| docker-proxy: `Address family not supported` | Host without IPv6: keep `DISABLE_IPV6: 1`. |
+| Falco alert storm from one service | The policy is missing a real behaviour. Check the alert's `dest`/`file`/`exe`, confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
+
+## Where things are
+
+| Need | File |
+| --- | --- |
+| Policy format, UDP/DNS handling, host policy | `policies/README.md` |
+| Base image choice, build stages, production flow, diagrams | `README.md` |
+| Detection rules shared by all images | `policies/falco/secureos_rules.yaml` |
+| Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
+| Build-time check | `os/tools/harden-check.sh` |

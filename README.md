@@ -1,6 +1,6 @@
 # SecureOS
 
-[日本語](README.ja.md)
+[日本語](README.ja.md) · For AI coding agents: [AGENTS.md](AGENTS.md)
 
 A template repository for building **minimal, hardened container images** for Docker and Kubernetes, with built-in **security monitoring** that sends detections and container start/stop logs to syslog or your SIEM.
 
