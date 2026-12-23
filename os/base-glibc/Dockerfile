@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# SecureOS base-glibc: for dynamically linked binaries. Only glibc / libstdc++ / OpenSSL / zlib.
+# HardBase base-glibc: for dynamically linked binaries. Only glibc / libstdc++ / OpenSSL / zlib.
 # No shell, coreutils or package manager.
 ARG BUILDER_IMAGE=debian:trixie-slim
 FROM ${BUILDER_IMAGE} AS build
@@ -24,5 +24,5 @@ COPY --from=build /rootfs/ /
 USER 65532:65532
 WORKDIR /home/nonroot
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt TZ=UTC LANG=C.UTF-8
-LABEL org.opencontainers.image.title="secureos/base-glibc" \
-      org.opencontainers.image.description="SecureOS minimal base for dynamically linked binaries"
+LABEL org.opencontainers.image.title="hardbase/base-glibc" \
+      org.opencontainers.image.description="HardBase minimal base for dynamically linked binaries"

@@ -1,4 +1,4 @@
-// Minimal web service sample for SecureOS.
+// Minimal web service sample for HardBase.
 // Shows that a service runs with a read-only root, as non-root and without capabilities.
 package main
 
@@ -22,7 +22,7 @@ func main() {
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte("hello from SecureOS\n"))
+		w.Write([]byte("hello from HardBase\n"))
 	})
 
 	srv := &http.Server{

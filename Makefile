@@ -1,5 +1,5 @@
 # Helper targets for CI and day-to-day checks. Users normally only need `docker compose up -d`.
-REGISTRY ?= secureos
+REGISTRY ?= hardbase
 TAG      ?= dev
 EXAMPLE  ?= examples/full-stack
 OS_IMAGES      := base-static base-glibc sentinel

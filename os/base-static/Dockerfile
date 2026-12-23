@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# SecureOS base-static: for statically linked binaries only. No shell, libc or package manager.
+# HardBase base-static: for statically linked binaries only. No shell, libc or package manager.
 # BUILDER_IMAGE can be any Debian trixie based image (missing packages are installed with apt).
 ARG BUILDER_IMAGE=debian:trixie-slim
 FROM ${BUILDER_IMAGE} AS build
@@ -19,5 +19,5 @@ COPY --from=build /rootfs/ /
 USER 65532:65532
 WORKDIR /home/nonroot
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt TZ=UTC
-LABEL org.opencontainers.image.title="secureos/base-static" \
-      org.opencontainers.image.description="SecureOS minimal base for static binaries"
+LABEL org.opencontainers.image.title="hardbase/base-static" \
+      org.opencontainers.image.description="HardBase minimal base for static binaries"

@@ -16,10 +16,10 @@ nonroot:x:65532:
 G
 echo 'hosts: files dns' > "$R/etc/nsswitch.conf"
 cat > "$R/etc/os-release" <<'O'
-NAME="SecureOS"
-ID=secureos
-PRETTY_NAME="SecureOS minimal container base"
-HOME_URL="https://example.invalid/secureos"
+NAME="HardBase"
+ID=hardbase
+PRETTY_NAME="HardBase minimal container base"
+HOME_URL="https://example.invalid/hardbase"
 O
 chown 65532:65532 "$R/home/nonroot"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/ca-certificates.crt"

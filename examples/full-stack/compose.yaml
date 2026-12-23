@@ -1,4 +1,4 @@
-# SecureOS example: a full web stack built on the SecureOS minimal images.
+# HardBase example: a full web stack built on the HardBase minimal images.
 #
 #   cd examples/full-stack && docker compose up -d
 #
@@ -8,7 +8,7 @@
 # The OS layer (minimal images + sentinel monitoring) comes from the repository root via `include`.
 # Every service gets the same runtime hardening through x-hardening: non-root, read-only root
 # filesystem, all capabilities dropped, no-new-privileges, pid / memory / CPU limits.
-name: secureos-example
+name: hardbase-example
 
 include:
   - path: ../../compose.yaml
@@ -38,7 +38,7 @@ x-contexts: &contexts
 services:
   nginx:
     <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/nginx:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/nginx:${TAG:-dev}
     build:
       context: ../../services/nginx
       additional_contexts:
@@ -53,7 +53,7 @@ services:
 
   web:
     <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/sample-web:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/sample-web:${TAG:-dev}
     build:
       context: ../../services/sample-web
       additional_contexts:
@@ -67,7 +67,7 @@ services:
 
   db:
     <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/postgres:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/postgres:${TAG:-dev}
     build:
       context: ../../services/postgres
       additional_contexts:
@@ -85,7 +85,7 @@ services:
 
   redis:
     <<: [*hardening, *tmp]
-    image: ${REGISTRY:-secureos}/redis:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/redis:${TAG:-dev}
     build:
       context: ../../services/redis
       additional_contexts:

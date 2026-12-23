@@ -7,4 +7,4 @@ http_output:
   url: http://sentinel:2801/falco
 # Per-service rules generated from policy.yaml by the `policy` service (appended to the default list)
 rules_files:
-  - /etc/falco/secureos-policy/secureos_policy_rules.yaml
+  - /etc/falco/hardbase-policy/hardbase_policy_rules.yaml

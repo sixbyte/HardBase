@@ -26,7 +26,7 @@ jobs:
   verify:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    env: { REGISTRY: secureos, TAG: ci }
+    env: { REGISTRY: hardbase, TAG: ci }
     steps:
       - uses: actions/checkout@v5
       - run: make lint

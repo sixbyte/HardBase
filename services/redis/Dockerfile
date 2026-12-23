@@ -23,10 +23,10 @@ COPY policy.yaml /policy.yaml
 RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 FROM runtime
-COPY --from=check /hardened.txt /etc/secureos/hardened
-COPY policy.yaml /etc/secureos/policy.yaml
+COPY --from=check /hardened.txt /etc/hardbase/hardened
+COPY policy.yaml /etc/hardbase/policy.yaml
 # Read by `sentinel status`: set only after harden-check.sh passed
-LABEL io.secureos.hardened="passed"
+LABEL io.hardbase.hardened="passed"
 USER 999:999
 EXPOSE 6379
 ENTRYPOINT ["/usr/local/bin/redis-server", "/etc/redis/redis.conf"]

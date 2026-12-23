@@ -1,18 +1,20 @@
-# Falco rules for SecureOS
-# Shared macros and rules for every SecureOS image. Per-service rules (allowed executables,
+# Falco rules for HardBase
+# Shared macros and rules for every HardBase image. Per-service rules (allowed executables,
 # writes, ports and destinations) are generated from services/<name>/policy.yaml
-# by `sentinel policy compile` into secureos_policy_rules.yaml.
+# by `sentinel policy compile` into hardbase_policy_rules.yaml.
 
-- macro: secureos_container
+# "/secureos/" is the registry path CI publishes to (ghcr.io/<owner>/secureos, the former project name)
+- macro: hardbase_container
   condition: >
-    container.image.repository startswith "secureos/" or
+    container.image.repository startswith "hardbase/" or
+    container.image.repository contains "/hardbase/" or
     container.image.repository contains "/secureos/"
 
 # Outbound traffic: TCP connect, or a UDP datagram sent on an unconnected socket.
 # Loopback is excluded, so Docker's embedded DNS (127.0.0.11), which resolves other
 # containers by name, is always allowed. Falco sees the address the program used
 # (127.0.0.11:53), before Docker redirects it to its internal port.
-- macro: secureos_conn
+- macro: hardbase_conn
   condition: >
     ((evt.type = connect) or
      (evt.type in (sendto, sendmsg) and fd.l4proto = udp and
@@ -21,11 +23,11 @@
     (evt.rawres >= 0 or evt.res = EINPROGRESS) and
     not fd.rnet in ("127.0.0.0/8", "::1/128") and fd.rip != "0.0.0.0"
 
-- macro: secureos_private_dest
+- macro: hardbase_private_dest
   condition: fd.rnet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")
 
 # A socket opened for incoming traffic: TCP listen, or a UDP bind to a fixed port
-- macro: secureos_server_socket
+- macro: hardbase_server_socket
   condition: >
     ((evt.type = listen) or
      (evt.type = bind and fd.l4proto = udp and fd.lport != 0)) and
@@ -38,48 +40,48 @@
   condition: (evt.num < 0)
 
 # Per-service rules (allowed processes, writes, ports and destinations) are generated
-# from services/<name>/policy.yaml into secureos_policy_rules.yaml.
+# from services/<name>/policy.yaml into hardbase_policy_rules.yaml.
 
-- rule: SecureOS Fileless Or Tmp Execution
+- rule: HardBase Fileless Or Tmp Execution
   desc: Execution from /tmp, /dev/shm or memory (memfd)
   condition: >
-    spawned_process and secureos_container and
+    spawned_process and hardbase_container and
     (proc.exepath startswith "/tmp/" or proc.exepath startswith "/dev/shm/" or proc.is_exe_from_memfd = true)
   output: >
-    Fileless or temp-dir execution in SecureOS container (exe=%proc.exepath cmdline=%proc.cmdline
+    Fileless or temp-dir execution in HardBase container (exe=%proc.exepath cmdline=%proc.cmdline
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: CRITICAL
-  tags: [secureos, process, mitre_defense_evasion]
+  tags: [hardbase, process, mitre_defense_evasion]
 
-- rule: SecureOS Sensitive File Read
+- rule: HardBase Sensitive File Read
   desc: Read of credentials or another process environment
   condition: >
-    open_read and secureos_container and
+    open_read and hardbase_container and
     (fd.name startswith "/var/run/secrets/kubernetes.io/" or
      (fd.name startswith "/proc/" and fd.name endswith "/environ" and not fd.name startswith "/proc/self/"))
   output: >
-    Sensitive file read in SecureOS container (file=%fd.name exe=%proc.exepath
+    Sensitive file read in HardBase container (file=%fd.name exe=%proc.exepath
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: ERROR
-  tags: [secureos, filesystem, mitre_credential_access]
+  tags: [hardbase, filesystem, mitre_credential_access]
 
-- rule: SecureOS Privileged Syscall
+- rule: HardBase Privileged Syscall
   desc: Syscalls used for container escape or tampering with other processes
   condition: >
-    evt.type in (ptrace, setns, unshare, mount, init_module, finit_module, bpf) and secureos_container
+    evt.type in (ptrace, setns, unshare, mount, init_module, finit_module, bpf) and hardbase_container
   output: >
-    Privileged syscall in SecureOS container (syscall=%evt.type exe=%proc.exepath
+    Privileged syscall in HardBase container (syscall=%evt.type exe=%proc.exepath
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: CRITICAL
-  tags: [secureos, syscall, mitre_privilege_escalation]
+  tags: [hardbase, syscall, mitre_privilege_escalation]
 
-- rule: SecureOS Failed Exec
+- rule: HardBase Failed Exec
   desc: >
     A failed attempt to run a program, e.g. an exploit trying /bin/sh or a download tool
-    that SecureOS images do not contain
-  condition: evt.type in (execve, execveat) and evt.rawres < 0 and secureos_container
+    that HardBase images do not contain
+  condition: evt.type in (execve, execveat) and evt.rawres < 0 and hardbase_container
   output: >
-    Failed command execution in SecureOS container (args=%evt.args by=%proc.exepath error=%evt.res
+    Failed command execution in HardBase container (args=%evt.args by=%proc.exepath error=%evt.res
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: ERROR
-  tags: [secureos, process, mitre_execution]
+  tags: [hardbase, process, mitre_execution]

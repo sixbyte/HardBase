@@ -1,4 +1,4 @@
-// secureos-sentinel: the SecureOS monitoring agent.
+// hardbase-sentinel: the HardBase monitoring agent.
 //
 //	sentinel run          start monitoring (default): Docker events and Falco alerts to syslog / SIEM
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
@@ -68,7 +68,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	start := newEvent("agent", "agent.start", SevInfo, "sentinel", "SecureOS sentinel started")
+	start := newEvent("agent", "agent.start", SevInfo, "sentinel", "HardBase sentinel started")
 	start.Details = map[string]string{"outputs": strings.Join(names, ",")}
 	d.Emit(start)
 
@@ -90,7 +90,7 @@ func run() error {
 			return err
 		}
 		w := &Watcher{dc: dc, out: d, cache: map[string]*containerInfo{},
-			prefixes: strings.Split(envOr("SECUREOS_IMAGE_PREFIXES", "secureos/"), ",")}
+			prefixes: strings.Split(envOr("HARDBASE_IMAGE_PREFIXES", "hardbase/"), ",")}
 		w.ScanRunning(ctx)
 		go w.Run(ctx)
 	}
@@ -113,7 +113,7 @@ func run() error {
 	}
 
 	<-ctx.Done()
-	d.Emit(newEvent("agent", "agent.stop", SevLow, "sentinel", "SecureOS sentinel is stopping (monitoring stops)"))
+	d.Emit(newEvent("agent", "agent.stop", SevLow, "sentinel", "HardBase sentinel is stopping (monitoring stops)"))
 	sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sctx)

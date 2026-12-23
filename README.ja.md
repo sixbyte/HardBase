@@ -1,4 +1,4 @@
-# SecureOS
+# HardBase
 
 [English](README.md) · AI コーディングエージェント向け：[AGENTS.md](AGENTS.md)
 
@@ -61,7 +61,7 @@ flowchart LR
     sentinel -->|"JSON / Splunk HEC"| webhook["SIEM Webhook"]
 ```
 
-- アプリのコンテナはすべて最小の SecureOS イメージで動きます。シェルなし、読み取り専用ルート、capabilities なし、非 root です。
+- アプリのコンテナはすべて最小の HardBase イメージで動きます。シェルなし、読み取り専用ルート、capabilities なし、非 root です。
 - sentinel は Docker ソケットに直接触れません。`GET` 以外を拒否する docker-socket-proxy 経由でイベントを読みます。
 - `backend` ネットワークは `internal` なので、データベースが侵害されてもインターネットへ出られません。
 - 検知とコンテナの起動停止は、設定したすべての出力先へ同時に送られます。
@@ -98,7 +98,7 @@ sequenceDiagram
 | `services/` | 硬化済みのサービス定義：`nginx`、`postgres`、`redis`、`sample-web` |
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
-| `policies/` | ポリシーの書式とサンプル、SecureOS 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
+| `policies/` | ポリシーの書式とサンプル、HardBase 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
 
 ## nginx・PostgreSQL・Redis を追加する
@@ -145,7 +145,7 @@ additional_contexts:
 1. **build**：シェルと apt がある普通のイメージです。インストール、コンパイル、設定を自由に行えます。この段階のものは最終イメージに残りません。
 2. **runtime**：`FROM base`（最小OS）に、コピーしたファイルだけを載せます。
 3. **check**：runtime のファイルシステムに対して、サービスの `policy.yaml` に書いた実行ファイルの一覧で `harden-check.sh` を実行します。違反があればビルドが失敗します。
-4. **final**：runtime に検査結果（`/etc/secureos/hardened`）を加え、非 root で起動します。
+4. **final**：runtime に検査結果（`/etc/hardbase/hardened`）を加え、非 root で起動します。
 
 手順：
 
@@ -157,7 +157,7 @@ additional_contexts:
    ```yaml
    myservice:
      <<: [*hardening, *tmp]
-     image: ${REGISTRY:-secureos}/myservice:${TAG:-dev}
+     image: ${REGISTRY:-hardbase}/myservice:${TAG:-dev}
      build:
        context: ./services/myservice
        additional_contexts:
@@ -165,7 +165,7 @@ additional_contexts:
          base: service:base-glibc      # 静的バイナリなら service:base-static
      networks: [backend]
    ```
-4. 書き込みが必要な場所は、すべて `tmpfs` かボリュームで宣言します。どうしても capability が必要な場合は、その1つだけを `cap_add` で追加し、sentinel 向けにラベル `secureos.allow-caps: "NAME"` で許可します。
+4. 書き込みが必要な場所は、すべて `tmpfs` かボリュームで宣言します。どうしても capability が必要な場合は、その1つだけを `cap_add` で追加し、sentinel 向けにラベル `hardbase.allow-caps: "NAME"` で許可します。
 5. `docker compose up -d --build` を実行します。硬化チェックに失敗した場合は、runtime に入れてはいけないファイルがエラーに表示されます。
 6. `make policy-check` と `make status` でポリシーと実際のコンテナが合っているか確認し、サービスを `.github/workflows/images.yml` の CI マトリクスに追加します。
 
@@ -186,7 +186,7 @@ flowchart TD
     b1 --> b2["3. runtime ステージ<br/>FROM base + コピーしたファイルだけ"]
     b2 --> b3{"4. check ステージ<br/>harden-check.sh"}
     b3 -->|"シェル, パッケージマネージャ, setuid,<br/>誰でも書き込める場所, 許可外の実行ファイル"| fail["ビルド失敗<br/>原因のファイル名を表示"]
-    b3 -->|"合格"| b4["5. final イメージ<br/>非 root, io.secureos.* ラベル"]
+    b3 -->|"合格"| b4["5. final イメージ<br/>非 root, io.hardbase.* ラベル"]
     b4 --> run["6. x-hardening 付きで起動<br/>read_only, cap_drop ALL, no-new-privileges,<br/>リソース上限, noexec tmpfs, internal ネットワーク"]
     run --> verify["7. 起動時に sentinel が設定を検査<br/>違反 → detection.hardening_violation"]
     verify --> watch["8. 継続監視<br/>exec, 起動停止, Falco → syslog / SIEM"]
@@ -219,9 +219,10 @@ flowchart LR
 4. **（任意）展開前に署名を検証する。**
    ```sh
    cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
-     --certificate-identity-regexp 'https://github.com/<owner>/secureos/.github/workflows/images.yml@.*' \
+     --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
+   `<repo>` は、イメージをビルドした時点の GitHub リポジトリ名です。レジストリのパスは、旧プロジェクト名の `secureos` のままです。
 5. **ビルドせずに展開する。** 本番ホストにはソースのビルドもコンパイラも apt への接続も不要です。
    ```sh
    docker compose pull
@@ -276,8 +277,8 @@ sentinel は OS レイヤーと一緒に起動し、次のイベントを出力�
 | イベント | 重要度 | 発生元 |
 | --- | --- | --- |
 | `container.start` / `stop` / `die` / `restart` / `oom` / `unhealthy` | info〜medium | Docker イベント |
-| `detection.container_exec`：コンテナへの `docker exec`（ヘルスチェックは除外） | SecureOS イメージなら high | Docker イベント |
-| `detection.hardening_violation`：SecureOS イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
+| `detection.container_exec`：コンテナへの `docker exec`（ヘルスチェックは除外） | HardBase イメージなら high | Docker イベント |
+| `detection.hardening_violation`：HardBase イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
 | `detection.runtime`：サービスポリシー外の動作（プロセス、書き込み、待ち受けポート、内部通信、インターネットへの通信）、コマンド実行の失敗、ファイルレス実行、認証情報の読み取り、特権 syscall | warning〜critical | Falco（任意） |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info〜medium | sentinel |
 | `audit.status_viewed`：`sentinel status` が実行された | info | Docker イベント |
@@ -330,8 +331,8 @@ make example-status                                 # フルスタックのサ�
 出力例（抜粋）：
 
 ```text
-=== nginx   secureos/nginx:dev   [running]
-  SecureOS image, build check passed (harden-check.sh)
+=== nginx   hardbase/nginx:dev   [running]
+  HardBase image, build check passed (harden-check.sh)
   Hardening
     [ OK ] non-root user              65532:65532
     [ OK ] read-only root filesystem
@@ -346,9 +347,9 @@ make example-status                                 # フルスタックのサ�
     denied  : writes anywhere else (read-only root filesystem)
     allowed : /tmp (tmpfs rw,noexec,nosuid,nodev,size=64m)
   Network
-    networks   : secureos-example_frontend (external egress allowed)
+    networks   : hardbase-example_frontend (external egress allowed)
     published  : 127.0.0.1:8080 -> 8080/tcp
-    can reach  : web via secureos-example_frontend
+    can reach  : web via hardbase-example_frontend
   Policy (services/nginx/policy.yaml)
     listen      : 8080/tcp
     connect to  : web 8080/tcp
@@ -363,7 +364,7 @@ make example-status                                 # フルスタックのサ�
 | 項目 | 情報の出どころ |
 | --- | --- |
 | Hardening（硬化状況） | コンテナの実行時設定（`docker inspect`）：ユーザー、読み取り専用ルート、capabilities、`no-new-privileges`、特権、ホストの名前空間、Docker ソケット、seccomp、AppArmor、リソース上限 |
-| Build check（ビルド時チェック） | ラベル `io.secureos.hardened=passed`。`harden-check.sh` に合格した後の final ステージでのみ付与 |
+| Build check（ビルド時チェック） | ラベル `io.hardbase.hardened=passed`。`harden-check.sh` に合格した後の final ステージでのみ付与 |
 | Processes（許可プロセス） | サービスの `policy.yaml` の `executables`。ビルド時に `harden-check.sh` が検査したものと同じ一覧 |
 | Policy（ポリシー） | サービスの `policy.yaml`（listen、connect、egress）と、実際のコンテナとの差分（ポリシーにない公開ポートや書き込み可能なマウント、ネットワーク上は到達できるがポリシーで許可していないコンテナ） |
 | Files（ファイル操作の許可・拒否） | 読み取り専用ルートと、各 tmpfs・ボリュームとそのモード |

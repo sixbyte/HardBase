@@ -24,10 +24,10 @@ RUN harden-check.sh --policy /policy.yaml /target > /hardened.txt
 
 FROM runtime
 ARG PG_MAJOR
-COPY --from=check /hardened.txt /etc/secureos/hardened
-COPY policy.yaml /etc/secureos/policy.yaml
+COPY --from=check /hardened.txt /etc/hardbase/hardened
+COPY policy.yaml /etc/hardbase/policy.yaml
 # Read by `sentinel status`: set only after harden-check.sh passed
-LABEL io.secureos.hardened="passed"
+LABEL io.hardbase.hardened="passed"
 ENV PATH=/usr/lib/postgresql/${PG_MAJOR}/bin PGDATA=/var/lib/postgresql/data
 USER 999:999
 EXPOSE 5432

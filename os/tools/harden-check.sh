@@ -1,6 +1,6 @@
 #!/bin/sh
 # Inspects the finished image rootfs ($1) and fails the build if it breaks the hardening rules.
-# On success it prints the result (stored in the image as /etc/secureos/hardened).
+# On success it prints the result (stored in the image as /etc/hardbase/hardened).
 # Usage: harden-check.sh /target [allowed executable ...]
 #        harden-check.sh --policy policy.yaml /target   (executables: list of the service policy)
 # Allowed executables may use shell globs, e.g. /usr/lib/postgresql/*/bin/postgres
@@ -55,5 +55,5 @@ if grep -qE '^[^:]+:[^x*!:]' "$T/etc/passwd" 2>/dev/null; then err "password has
 [ ! -e "$T/etc/shadow" ] || err "/etc/shadow exists"
 
 [ "$fail" -eq 0 ] || exit 1
-echo "secureos-harden-check: passed"
+echo "hardbase-harden-check: passed"
 echo "checks: no-shell no-pkgmgr no-setuid no-world-writable executables-allowlisted"

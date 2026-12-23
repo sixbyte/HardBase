@@ -1,6 +1,6 @@
 # Security policy for sentinel itself. Format reference: policies/README.md
 image: sentinel
-description: SecureOS monitoring agent
+description: HardBase monitoring agent
 executables:
   - /app/sentinel
 writable:
