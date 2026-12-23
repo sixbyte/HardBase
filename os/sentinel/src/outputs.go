@@ -139,7 +139,7 @@ func sdEscape(s string) string {
 
 func formatRFC5424(facility int, ev Event) string {
 	pri := facility*8 + sevSyslog[ev.Severity]
-	sd := fmt.Sprintf(`[secureos@32473 class="%s" type="%s" severity="%s"`, sdEscape(ev.Class), sdEscape(ev.Type), ev.Severity)
+	sd := fmt.Sprintf(`[hardbase@32473 class="%s" type="%s" severity="%s"`, sdEscape(ev.Class), sdEscape(ev.Type), ev.Severity)
 	if ev.Rule != "" {
 		sd += fmt.Sprintf(` rule="%s"`, sdEscape(ev.Rule))
 	}
@@ -152,7 +152,7 @@ func formatRFC5424(facility int, ev Event) string {
 		msgid = msgid[:32]
 	}
 	body, _ := json.Marshal(ev)
-	return fmt.Sprintf("<%d>1 %s %s secureos-sentinel %d %s %s %s", pri, ev.Time, hostname, os.Getpid(), msgid, sd, body)
+	return fmt.Sprintf("<%d>1 %s %s hardbase-sentinel %d %s %s %s", pri, ev.Time, hostname, os.Getpid(), msgid, sd, body)
 }
 
 func (o *syslogOutput) Send(ev Event) error {
@@ -187,7 +187,7 @@ func (o *webhookOutput) Name() string { return "webhook" }
 func (o *webhookOutput) Send(ev Event) error {
 	var payload any = ev
 	if o.format == "splunk-hec" {
-		payload = map[string]any{"event": ev, "sourcetype": "secureos:sentinel", "host": ev.Host}
+		payload = map[string]any{"event": ev, "sourcetype": "hardbase:sentinel", "host": ev.Host}
 	}
 	b, _ := json.Marshal(payload)
 	req, err := http.NewRequest(http.MethodPost, o.url, bytes.NewReader(b))

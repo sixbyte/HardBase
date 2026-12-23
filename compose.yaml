@@ -1,4 +1,4 @@
-# SecureOS — the OS layer only (no applications).
+# HardBase — the OS layer only (no applications).
 #
 #   docker compose up -d
 #
@@ -7,8 +7,8 @@
 #
 # Applications: uncomment the blocks in the "Applications" section below (and the matching
 # lines under `networks:` / `volumes:` at the end) to build nginx, PostgreSQL, Redis, or a
-# sample web app as hardened SecureOS images. See README.md for adding your own.
-name: secureos
+# sample web app as hardened HardBase images. See README.md for adding your own.
+name: hardbase
 
 x-hardening: &hardening
   read_only: true
@@ -33,7 +33,7 @@ x-contexts: &contexts
 services:
   # ---- Minimal OS images (build only; never run as containers) ----
   base-static:
-    image: ${REGISTRY:-secureos}/base-static:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/base-static:${TAG:-dev}
     build:
       context: ./os
       dockerfile: base-static/Dockerfile
@@ -41,7 +41,7 @@ services:
     scale: 0
 
   base-glibc:
-    image: ${REGISTRY:-secureos}/base-glibc:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/base-glibc:${TAG:-dev}
     build:
       context: ./os
       dockerfile: base-glibc/Dockerfile
@@ -76,20 +76,20 @@ services:
   # shown by `make status`. Runs once on `up`; after editing a policy run `make policy`.
   policy:
     <<: *hardening
-    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
-    command: ["policy", "compile", "-root", "/src", "-o", "/etc/secureos/policies", "-host", "/src/policies/host.yaml", "/src/services", "/src/os/sentinel"]
+    image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/hardbase/policies", "-host", "/src/policies/host.yaml", "/src/services", "/src/os/sentinel"]
     volumes:
       - ./services:/src/services:ro
       - ./policies/host.yaml:/src/policies/host.yaml:ro
       - ./os/sentinel/policy.yaml:/src/os/sentinel/policy.yaml:ro
-      - policy:/etc/secureos/policies
+      - policy:/etc/hardbase/policies
     network_mode: none
     healthcheck: { disable: true }
     restart: "no"
 
   sentinel:
     <<: *hardening
-    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
     build:
       context: ./os/sentinel
       additional_contexts:
@@ -109,12 +109,12 @@ services:
       WEBHOOK_FORMAT: ${WEBHOOK_FORMAT:-raw}
       MIN_SEVERITY: ${MIN_SEVERITY:-info}
       HEARTBEAT_INTERVAL: ${HEARTBEAT_INTERVAL:-1h}
-      # Images treated as SecureOS-managed (stricter rules apply)
-      SECUREOS_IMAGE_PREFIXES: ${SECUREOS_IMAGE_PREFIXES:-secureos/,ghcr.io/sixbyte/secureos/}
+      # Images treated as HardBase-managed (stricter rules apply)
+      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/secureos/}
     mem_limit: 64m
     cpus: 0.5
     volumes:
-      - policy:/etc/secureos/policies:ro
+      - policy:/etc/hardbase/policies:ro
     networks: [monitor, egress]
     depends_on:
       policy: { condition: service_completed_successfully }
@@ -133,9 +133,9 @@ services:
       - /var/run/docker.sock:/host/var/run/docker.sock:ro
       - /proc:/host/proc:ro
       - /etc:/host/etc:ro
-      - ./policies/falco/secureos_rules.yaml:/etc/falco/rules.d/secureos_rules.yaml:ro
-      - ./policies/falco/secureos-output.yaml:/etc/falco/config.d/secureos-output.yaml:ro
-      - policy:/etc/falco/secureos-policy:ro   # rules generated from policy.yaml
+      - ./policies/falco/hardbase_rules.yaml:/etc/falco/rules.d/hardbase_rules.yaml:ro
+      - ./policies/falco/hardbase-output.yaml:/etc/falco/config.d/hardbase-output.yaml:ro
+      - policy:/etc/falco/hardbase-policy:ro   # rules generated from policy.yaml
     networks: [monitor]
     depends_on: [sentinel]
     restart: unless-stopped
@@ -144,13 +144,13 @@ services:
   log-receiver:
     <<: *hardening
     profiles: [test]
-    image: ${REGISTRY:-secureos}/sentinel:${TAG:-dev}
+    image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
     command: ["receive"]
     healthcheck: { disable: true }
     networks: [egress]
 
   # ==== Applications (optional) =============================================
-  # Uncomment a block to build and run that service as a hardened SecureOS image.
+  # Uncomment a block to build and run that service as a hardened HardBase image.
   # Each image is built in 4 stages (build -> minimal OS -> hardening check -> final);
   # the build fails if the image contains a shell, package manager, setuid file, etc.
   # Service definitions live in services/<name>/.
@@ -159,7 +159,7 @@ services:
   # Needs: networks `frontend`
   # nginx:
   #   <<: [*hardening, *tmp]
-  #   image: ${REGISTRY:-secureos}/nginx:${TAG:-dev}
+  #   image: ${REGISTRY:-hardbase}/nginx:${TAG:-dev}
   #   build:
   #     context: ./services/nginx
   #     additional_contexts:
@@ -174,7 +174,7 @@ services:
   # Needs: networks `frontend`, `backend`
   # web:
   #   <<: [*hardening, *tmp]
-  #   image: ${REGISTRY:-secureos}/sample-web:${TAG:-dev}
+  #   image: ${REGISTRY:-hardbase}/sample-web:${TAG:-dev}
   #   build:
   #     context: ./services/sample-web
   #     additional_contexts:
@@ -188,7 +188,7 @@ services:
   # Needs: blocks `db-init` + `secrets-init`, network `backend`, volumes db-data / db-secrets / redis-secrets
   # db:
   #   <<: [*hardening, *tmp]
-  #   image: ${REGISTRY:-secureos}/postgres:${TAG:-dev}
+  #   image: ${REGISTRY:-hardbase}/postgres:${TAG:-dev}
   #   build:
   #     context: ./services/postgres
   #     additional_contexts:
@@ -235,7 +235,7 @@ services:
   # Needs: block `secrets-init`, network `backend`, volumes redis-data / redis-secrets / db-secrets
   # redis:
   #   <<: [*hardening, *tmp]
-  #   image: ${REGISTRY:-secureos}/redis:${TAG:-dev}
+  #   image: ${REGISTRY:-hardbase}/redis:${TAG:-dev}
   #   build:
   #     context: ./services/redis
   #     additional_contexts:

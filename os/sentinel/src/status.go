@@ -27,7 +27,7 @@ type ContainerStatus struct {
 	Service        string      `json:"service,omitempty"`
 	Image          string      `json:"image"`
 	State          string      `json:"state"`
-	SecureOSImage  bool        `json:"secureos_image"`
+	HardBaseImage  bool        `json:"hardbase_image"`
 	BuildCheck     string      `json:"build_check"`
 	Hardening      []Check     `json:"hardening"`
 	AllowedExecs   []string    `json:"allowed_executables,omitempty"`
@@ -210,7 +210,7 @@ func status(args []string) error {
 		netByName[n.Name] = n
 	}
 
-	prefixes := strings.Split(envOr("SECUREOS_IMAGE_PREFIXES", "secureos/"), ",")
+	prefixes := strings.Split(envOr("HARDBASE_IMAGE_PREFIXES", "hardbase/"), ",")
 	managed := func(img string) bool {
 		for _, p := range prefixes {
 			if p != "" && strings.HasPrefix(img, p) {
@@ -252,14 +252,14 @@ func status(args []string) error {
 		"min_severity":   envOr("MIN_SEVERITY", "info"),
 	}}
 
-	policies := readPolicyBundle(envOr("SECUREOS_POLICY_DIR", "/etc/secureos/policies"))
+	policies := readPolicyBundle(envOr("HARDBASE_POLICY_DIR", "/etc/hardbase/policies"))
 	if policies == nil {
 		rep.Monitoring["policies"] = "none loaded (policy service not run?)"
 	} else {
 		rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (services/*/policy.yaml)", len(policies))
 	}
 
-	rep.Monitoring["host"] = hostSummary(readHostBundle(envOr("SECUREOS_POLICY_DIR", "/etc/secureos/policies")))
+	rep.Monitoring["host"] = hostSummary(readHostBundle(envOr("HARDBASE_POLICY_DIR", "/etc/hardbase/policies")))
 
 	for _, ci := range infos {
 		name := displayName(ci)
@@ -270,8 +270,8 @@ func status(args []string) error {
 	}
 	sort.Slice(rep.Containers, func(i, j int) bool {
 		a, b := rep.Containers[i], rep.Containers[j]
-		if a.SecureOSImage != b.SecureOSImage {
-			return a.SecureOSImage
+		if a.HardBaseImage != b.HardBaseImage {
+			return a.HardBaseImage
 		}
 		return a.Name < b.Name
 	})
@@ -315,19 +315,19 @@ func outputsSummary() string {
 func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string, pol *Policy) ContainerStatus {
 	hc := ci.HostConfig
 	st := ContainerStatus{Name: name, Service: ci.Config.Labels["com.docker.compose.service"], Image: ci.Config.Image,
-		State: ci.State.Status, SecureOSImage: managed, ReadOnlyRoot: hc.ReadonlyRootfs}
+		State: ci.State.Status, HardBaseImage: managed, ReadOnlyRoot: hc.ReadonlyRootfs}
 	if ci.State.Health != nil {
 		st.State += " (" + ci.State.Health.Status + ")"
 	}
-	switch ci.Config.Labels["io.secureos.hardened"] {
+	switch ci.Config.Labels["io.hardbase.hardened"] {
 	case "passed":
 		st.BuildCheck = "passed (harden-check.sh)"
 	default:
-		st.BuildCheck = "not a SecureOS-checked image"
+		st.BuildCheck = "not a HardBase-checked image"
 	}
 	if pol != nil {
 		st.AllowedExecs = pol.Executables
-	} else if e := ci.Config.Labels["io.secureos.allowed-executables"]; e != "" {
+	} else if e := ci.Config.Labels["io.hardbase.allowed-executables"]; e != "" {
 		st.AllowedExecs = strings.Split(e, ",")
 	}
 
@@ -508,7 +508,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 
 func allowedCaps(ci *containerInfo) bool {
 	allowed := map[string]bool{}
-	for _, c := range strings.Split(ci.Config.Labels["secureos.allow-caps"], ",") {
+	for _, c := range strings.Split(ci.Config.Labels["hardbase.allow-caps"], ",") {
 		allowed[strings.TrimSpace(c)] = true
 	}
 	for _, c := range ci.HostConfig.CapAdd {
@@ -528,7 +528,7 @@ func orDash(s, def string) string {
 
 func printReport(r StatusReport) {
 	w := os.Stdout
-	fmt.Fprintf(w, "SecureOS security status   %s   host %s\n\n", r.Time, r.Host)
+	fmt.Fprintf(w, "HardBase security status   %s   host %s\n\n", r.Time, r.Host)
 	fmt.Fprintf(w, "Monitoring\n")
 	fmt.Fprintf(w, "  sentinel rules : %s\n", r.Monitoring["sentinel_rules"])
 	fmt.Fprintf(w, "  Falco          : %s\n", r.Monitoring["falco"])
@@ -540,8 +540,8 @@ func printReport(r StatusReport) {
 		total += c.Warnings
 		fmt.Fprintf(w, "\n=== %s   %s   [%s]\n", c.Name, c.Image, c.State)
 		kind := "third-party image (basic rules only)"
-		if c.SecureOSImage {
-			kind = "SecureOS image, build check " + c.BuildCheck
+		if c.HardBaseImage {
+			kind = "HardBase image, build check " + c.BuildCheck
 		}
 		fmt.Fprintf(w, "  %s\n", kind)
 

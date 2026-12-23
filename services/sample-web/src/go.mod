@@ -1,3 +1,3 @@
-module secureos.example/web
+module hardbase.example/web
 
 go 1.27

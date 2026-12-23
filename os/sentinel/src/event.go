@@ -72,7 +72,7 @@ var hostname = func() string {
 func newEvent(class, typ string, sev Severity, source, msg string) Event {
 	return Event{
 		Time:       time.Now().UTC().Format(time.RFC3339Nano),
-		Product:    "secureos-sentinel",
+		Product:    "hardbase-sentinel",
 		Version:    version,
 		Host:       hostname,
 		Class:      class,

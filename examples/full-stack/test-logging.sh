@@ -16,14 +16,14 @@ $C up -d --build --wait
 echo "==> 1. Start/stop logs: restart web"
 $C restart web
 
-echo "==> 2. Detection: exec into a SecureOS container (fails without a shell, but the attempt is detected)"
+echo "==> 2. Detection: exec into a HardBase container (fails without a shell, but the attempt is detected)"
 $C exec -T web /bin/sh -c id >/dev/null 2>&1 || true
 
 echo "==> 3. Detection: start a container that breaks the hardening policy (writable root, no no-new-privileges)"
-img="${REGISTRY:-secureos}/sample-web:${TAG:-dev}"
-docker run -d --rm --name secureos-violation-test "$img" >/dev/null
+img="${REGISTRY:-hardbase}/sample-web:${TAG:-dev}"
+docker run -d --rm --name hardbase-violation-test "$img" >/dev/null
 sleep 2
-docker stop secureos-violation-test >/dev/null || true
+docker stop hardbase-violation-test >/dev/null || true
 
 echo "==> 4. Synthetic test detection"
 $C run --rm --no-deps sentinel test-event >/dev/null

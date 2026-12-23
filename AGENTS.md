@@ -21,7 +21,7 @@ Requirements: Linux, Docker Engine 24+ with Compose v2.24+, `make`, `curl`.
 Falco (optional, needed for policy detections) also needs a kernel with eBPF/BTF (5.8+) and permission to run a privileged container.
 
 ```sh
-git clone <repo> && cd secureos
+git clone <repo> hardbase && cd hardbase
 touch .env                            # settings go here, see below
 docker compose up -d                  # builds the OS images + sentinel, compiles policies, starts monitoring
 docker compose --profile falco up -d  # optional: kernel-level detection
@@ -50,9 +50,9 @@ Do these steps in order. Do not skip the checks.
    - `build`: install / compile anything. Put runtime files under `/rootfs` at their final paths. For existing software use `collect.sh /rootfs <executables> <config files>`; it copies shared libraries automatically.
    - `runtime`: `FROM base` + `COPY --from=build /rootfs/ /`. Nothing else.
    - `check`: `harden-check.sh --policy /policy.yaml /target`. Do not remove it or pass extra arguments to make it pass.
-   - final: `FROM runtime`, copy `/hardened.txt` and `policy.yaml`, `LABEL io.secureos.hardened="passed"`, non-root `USER`, exec-form `ENTRYPOINT`.
+   - final: `FROM runtime`, copy `/hardened.txt` and `policy.yaml`, `LABEL io.hardbase.hardened="passed"`, non-root `USER`, exec-form `ENTRYPOINT`.
 4. **policy.yaml** (format: [policies/README.md](policies/README.md), samples: `policies/examples/`):
-   - `image`: the last part of the image name (`secureos/<image>`).
+   - `image`: the last part of the image name (`hardbase/<image>`).
    - `executables`: every executable file in the image. Must match what the Dockerfile puts in `/rootfs`.
    - `writable`: every tmpfs and volume path the service writes to.
    - `network.listen`: ports it accepts traffic on. `connect`: containers / private addresses it calls (with ports). `egress`: internet destinations; `[]` if none.
@@ -79,9 +79,9 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 ## Rules
 
 - Never add a shell, package manager, `curl`/`wget`, or setuid file to a runtime image. If software "needs" a shell entrypoint, replace it with config files and flags; do shell-based init in a one-shot container from the official image (see `db-init`).
-- Never weaken a check to make a build pass: no editing `harden-check.sh` lists, no `privileged`, no `cap_add` without `secureos.allow-caps`, no `read_only: false`, no `user: root`.
+- Never weaken a check to make a build pass: no editing `harden-check.sh` lists, no `privileged`, no `cap_add` without `hardbase.allow-caps`, no `read_only: false`, no `user: root`.
 - Keep `policy.yaml` and the Dockerfile in sync. A new executable needs both.
-- Do not `docker exec` into SecureOS containers to inspect them: it raises a high-severity detection. Use `make status` (logged as info) or `docker compose logs`.
+- Do not `docker exec` into HardBase containers to inspect them: it raises a high-severity detection. Use `make status` (logged as info) or `docker compose logs`.
 - After editing any `policy.yaml` or `policies/host.yaml` on a running system: `make policy`.
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - Pin new images and Actions by version; Renovate keeps them updated.
@@ -107,6 +107,6 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | --- | --- |
 | Policy format, UDP/DNS handling, host policy | `policies/README.md` |
 | Base image choice, build stages, production flow, diagrams | `README.md` |
-| Detection rules shared by all images | `policies/falco/secureos_rules.yaml` |
+| Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
 | Build-time check | `os/tools/harden-check.sh` |

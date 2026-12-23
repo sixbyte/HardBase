@@ -128,21 +128,21 @@ func generateHostFalco(h *HostPolicy) string {
 		eg = append(eg, hostPeerCond(pe))
 	}
 	w("\n# ---- host (%s) ----\n", h.Source)
-	w("- rule: SecureOS Host Unexpected Egress\n")
+	w("- rule: HardBase Host Unexpected Egress\n")
 	w("  desc: A process on the server itself connected to a public address that %s does not allow\n", h.Source)
-	w("  condition: secureos_conn and container.id = host and not secureos_private_dest and not %s\n", anyOf(eg))
+	w("  condition: hardbase_conn and container.id = host and not hardbase_private_dest and not %s\n", anyOf(eg))
 	w("  output: Unexpected outbound connection from the host (dest=%%fd.rip:%%fd.rport name=%%fd.rip.name proto=%%fd.l4proto %s)\n", fields)
-	w("  priority: %s\n  tags: [secureos, policy, host, network, mitre_exfiltration]\n", h.Priority)
+	w("  priority: %s\n  tags: [hardbase, policy, host, network, mitre_exfiltration]\n", h.Priority)
 	if h.Connect != nil {
 		var co []string
 		for _, pe := range h.Connect {
 			co = append(co, hostPeerCond(pe))
 		}
-		w("\n- rule: SecureOS Host Unexpected Internal Connection\n")
+		w("\n- rule: HardBase Host Unexpected Internal Connection\n")
 		w("  desc: A process on the server itself connected to a private address that %s does not allow\n", h.Source)
-		w("  condition: secureos_conn and container.id = host and secureos_private_dest and not %s\n", anyOf(co))
+		w("  condition: hardbase_conn and container.id = host and hardbase_private_dest and not %s\n", anyOf(co))
 		w("  output: Unexpected internal connection from the host (dest=%%fd.rip:%%fd.rport proto=%%fd.l4proto %s)\n", fields)
-		w("  priority: %s\n  tags: [secureos, policy, host, network, mitre_lateral_movement]\n", h.Priority)
+		w("  priority: %s\n  tags: [hardbase, policy, host, network, mitre_lateral_movement]\n", h.Priority)
 	}
 	return b.String()
 }

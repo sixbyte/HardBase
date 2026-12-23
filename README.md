@@ -1,4 +1,4 @@
-# SecureOS
+# HardBase
 
 [日本語](README.ja.md) · For AI coding agents: [AGENTS.md](AGENTS.md)
 
@@ -61,7 +61,7 @@ flowchart LR
     sentinel -->|"JSON / Splunk HEC"| webhook["SIEM webhook"]
 ```
 
-- Every application container runs from a minimal SecureOS image with no shell, read-only root, no capabilities and a non-root user.
+- Every application container runs from a minimal HardBase image with no shell, read-only root, no capabilities and a non-root user.
 - sentinel never touches the Docker socket. It reads events through docker-socket-proxy, which refuses anything but `GET`.
 - The `backend` network is `internal`, so databases cannot reach the internet even if compromised.
 - Detections and container start/stop events go to every configured output at once.
@@ -98,7 +98,7 @@ sequenceDiagram
 | `services/` | Hardened service definitions: `nginx`, `postgres`, `redis`, `sample-web` |
 | `templates/` | Dockerfile templates for your own services |
 | `examples/full-stack/` | A complete stack with every service enabled, plus the log output test |
-| `policies/` | Policy format and samples, Falco rules for SecureOS; seccomp and workload profiles (planned) |
+| `policies/` | Policy format and samples, Falco rules for HardBase; seccomp and workload profiles (planned) |
 | `.github/workflows/` | CI, weekly rebuild, daily vulnerability scan |
 
 ## Adding nginx, PostgreSQL and Redis
@@ -145,7 +145,7 @@ Every service uses the same 4-stage Dockerfile:
 1. **build**: a regular image with a shell and apt. Install, compile and configure as you like. Nothing from this stage is shipped.
 2. **runtime**: `FROM base` (the minimal OS) plus only the files you copy in.
 3. **check**: runs `harden-check.sh` on the runtime filesystem with the executables listed in the service's `policy.yaml`. Any violation fails the build.
-4. **final**: the runtime image plus the check result in `/etc/secureos/hardened`, running as non-root.
+4. **final**: the runtime image plus the check result in `/etc/hardbase/hardened`, running as non-root.
 
 Steps:
 
@@ -157,7 +157,7 @@ Steps:
    ```yaml
    myservice:
      <<: [*hardening, *tmp]
-     image: ${REGISTRY:-secureos}/myservice:${TAG:-dev}
+     image: ${REGISTRY:-hardbase}/myservice:${TAG:-dev}
      build:
        context: ./services/myservice
        additional_contexts:
@@ -165,7 +165,7 @@ Steps:
          base: service:base-glibc      # or service:base-static
      networks: [backend]
    ```
-4. Declare everything that must be writable as a `tmpfs` or a volume. If the software really needs a capability, add only that one with `cap_add`, and allow it for sentinel with the label `secureos.allow-caps: "NAME"`.
+4. Declare everything that must be writable as a `tmpfs` or a volume. If the software really needs a capability, add only that one with `cap_add`, and allow it for sentinel with the label `hardbase.allow-caps: "NAME"`.
 5. Run `docker compose up -d --build`. If the hardening check fails, the error names the file that must not be in the runtime image.
 6. Run `make policy-check` and `make status` to confirm the policy matches the running container, and add the service to the CI matrix in `.github/workflows/images.yml`.
 
@@ -186,7 +186,7 @@ flowchart TD
     b1 --> b2["3. runtime stage<br/>FROM base + only the files you copy"]
     b2 --> b3{"4. check stage<br/>harden-check.sh"}
     b3 -->|"shell, package manager, setuid,<br/>world-writable, unlisted executable"| fail["build fails<br/>the error names the file"]
-    b3 -->|"passed"| b4["5. final image<br/>non-root, labels io.secureos.*"]
+    b3 -->|"passed"| b4["5. final image<br/>non-root, labels io.hardbase.*"]
     b4 --> run["6. container starts with x-hardening<br/>read_only, cap_drop ALL, no-new-privileges,<br/>limits, noexec tmpfs, internal networks"]
     run --> verify["7. sentinel inspects it on start<br/>policy violation → detection.hardening_violation"]
     verify --> watch["8. continuous monitoring<br/>exec, lifecycle, Falco → syslog / SIEM"]
@@ -219,9 +219,10 @@ Steps for a production host:
 4. **Optionally verify the signatures** before rolling out:
    ```sh
    cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
-     --certificate-identity-regexp 'https://github.com/<owner>/secureos/.github/workflows/images.yml@.*' \
+     --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
+   `<repo>` is the name the GitHub repository had when the image was built. The registry path still uses the former project name, `secureos`.
 5. **Deploy without building.** Production hosts need no source build, compilers or apt access:
    ```sh
    docker compose pull
@@ -276,8 +277,8 @@ sentinel runs with the OS layer and reports these events:
 | Event | Severity | Source |
 | --- | --- | --- |
 | `container.start` / `stop` / `die` / `restart` / `oom` / `unhealthy` | info to medium | Docker events |
-| `detection.container_exec`: `docker exec` into a container (health checks are ignored) | high for SecureOS images | Docker events |
-| `detection.hardening_violation`: a SecureOS image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
+| `detection.container_exec`: `docker exec` into a container (health checks are ignored) | high for HardBase images | Docker events |
+| `detection.hardening_violation`: a HardBase image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
 | `detection.runtime`: anything outside the service policy (process, write, listening port, internal connection, internet connection), failed command execution, fileless execution, credential read, privileged syscall | warning to critical | Falco (optional) |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info to medium | sentinel |
 | `audit.status_viewed`: someone ran `sentinel status` | info | Docker events |
@@ -330,8 +331,8 @@ make example-status                                 # the full-stack example
 Example (abridged):
 
 ```text
-=== nginx   secureos/nginx:dev   [running]
-  SecureOS image, build check passed (harden-check.sh)
+=== nginx   hardbase/nginx:dev   [running]
+  HardBase image, build check passed (harden-check.sh)
   Hardening
     [ OK ] non-root user              65532:65532
     [ OK ] read-only root filesystem
@@ -346,9 +347,9 @@ Example (abridged):
     denied  : writes anywhere else (read-only root filesystem)
     allowed : /tmp (tmpfs rw,noexec,nosuid,nodev,size=64m)
   Network
-    networks   : secureos-example_frontend (external egress allowed)
+    networks   : hardbase-example_frontend (external egress allowed)
     published  : 127.0.0.1:8080 -> 8080/tcp
-    can reach  : web via secureos-example_frontend
+    can reach  : web via hardbase-example_frontend
   Policy (services/nginx/policy.yaml)
     listen      : 8080/tcp
     connect to  : web 8080/tcp
@@ -363,7 +364,7 @@ Example (abridged):
 | Section | Where the information comes from |
 | --- | --- |
 | Hardening | The container's runtime settings (`docker inspect`): user, read-only root, capabilities, `no-new-privileges`, privileged, host namespaces, Docker socket, seccomp, AppArmor, limits |
-| Build check | Label `io.secureos.hardened=passed`, set only in the final stage after `harden-check.sh` succeeded |
+| Build check | Label `io.hardbase.hardened=passed`, set only in the final stage after `harden-check.sh` succeeded |
 | Processes | `executables` of the service's `policy.yaml`, the same list `harden-check.sh` checked at build time |
 | Policy | The service's `policy.yaml` (listen, connect, egress), plus notes where the running container differs: an exposed port or writable mount the policy does not list, or a container the network can reach but the policy does not allow |
 | Files | Read-only root plus every tmpfs and volume, with its mode |

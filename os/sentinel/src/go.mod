@@ -1,4 +1,4 @@
-module secureos.example/sentinel
+module hardbase.example/sentinel
 
 go 1.27
 

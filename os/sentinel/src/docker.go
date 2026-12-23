@@ -141,7 +141,7 @@ func (c *DockerClient) listRunning(ctx context.Context) ([]string, error) {
 type Watcher struct {
 	dc       *DockerClient
 	out      *Dispatcher
-	prefixes []string // image name prefixes treated as SecureOS-managed
+	prefixes []string // image name prefixes treated as HardBase-managed
 	mu       sync.Mutex
 	cache    map[string]*containerInfo
 }
@@ -307,9 +307,9 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 		sev := SevMedium
 		msg := "Command executed inside container: " + ref.Name
 		if w.managed(ref.Image) {
-			// SecureOS images have no shell or admin tools, so any exec is unexpected
+			// HardBase images have no shell or admin tools, so any exec is unexpected
 			sev = SevHigh
-			msg = "Unexpected exec into a SecureOS container: " + ref.Name
+			msg = "Unexpected exec into a HardBase container: " + ref.Name
 		}
 		ev := newEvent("detection", "detection.container_exec", sev, "docker", msg)
 		ev.Rule = "exec-into-container"
@@ -343,7 +343,7 @@ func isHealthcheck(ci *containerInfo, cmd string) bool {
 	return hc != "" && strings.TrimSpace(cmd) == strings.TrimSpace(hc)
 }
 
-// checkHardening verifies that a SecureOS-managed container runs with the hardening policy.
+// checkHardening verifies that a HardBase-managed container runs with the hardening policy.
 func (w *Watcher) checkHardening(ctx context.Context, id string) {
 	ci, err := w.dc.inspect(ctx, id)
 	if err != nil {
@@ -361,7 +361,7 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 		v = append(v, "privileged")
 	}
 	allowed := map[string]bool{}
-	for _, c := range strings.Split(ci.Config.Labels["secureos.allow-caps"], ",") {
+	for _, c := range strings.Split(ci.Config.Labels["hardbase.allow-caps"], ",") {
 		allowed[strings.TrimSpace(c)] = true
 	}
 	for _, c := range hc.CapAdd {
