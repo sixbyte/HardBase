@@ -480,6 +480,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 		}
 		st.Detections = append(st.Detections,
 			"failed command execution (e.g. /bin/sh, which the image does not have) -> error"+f,
+			"write to the read-only root filesystem refused (EROFS) -> warning"+f,
 			"execution from /tmp, /dev/shm or memfd -> critical"+f,
 			"read of service-account tokens or another process's environ -> error"+f,
 			"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)

@@ -62,10 +62,10 @@ those tools and watches for the attempt.**
 
 ## See it stop an attack
 
-We ran a deliberately vulnerable service **on a HardBase-hardened container** and simulated
-what an attacker's payload does after a buffer-overflow RCE: fetch a second stage with `curl`,
-and drop + run a script with `echo`. Every step was blocked by the hardening, and the attempts
-are reported by the monitor.
+We ran a deliberately vulnerable service **on a HardBase-hardened container**. Rather than
+exploit a real memory-corruption bug, its endpoint performs the moves an attacker's payload
+would run *after* an RCE: fetch a second stage with `curl`, and drop + run a script with
+`echo`. Every step was blocked by the hardening.
 
 <div align="center">
 <img alt="An RCE payload is blocked at every step inside a HardBase container" src="docs/assets/detection-proof.png" width="820">
@@ -80,16 +80,21 @@ are reported by the monitor.
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied   # …but /tmp is noexec
 ```
 
-No second stage, no shell, nothing persisted, nothing executed. On top of that, the monitor
-reports the activity — here is a real `sentinel` event for an `exec` attempt into the container:
+No second stage, no shell, nothing persisted, nothing executed.
+
+The attempts are also **reported**, by two layers: a host-side `docker exec`/`docker run`
+attempt is caught live by `sentinel` from the Docker event stream (confirmed in this test) —
 
 ```json
 {"type":"detection.container_exec","severity":"high","source":"docker","rule":"exec-into-container",
  "message":"Unexpected exec into a HardBase container: vuln-demo","process":{"cmdline":"/bin/sh "}}
 ```
 
-The full walkthrough, every captured log, the Falco rules that catch the *in-container*
-attempts, and an honest note on what needs a real eBPF-capable host, are in
+— while the **in-container** steps (the `curl`/`sh`/`/tmp` calls above, and the refused write to
+the read-only root) are caught by Falco rules that flow through `sentinel` to your SIEM. Falco
+needs a kernel eBPF probe, which **could not start in our test sandbox**, so those rules are
+rule-validated, not observed firing here. The full walkthrough, every captured log, the exact
+rule-per-step mapping (confirmed-live vs rule-validated), and the SIEM path are in
 **[docs/detection-demo.md](docs/detection-demo.md)**.
 
 ## Quick start

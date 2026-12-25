@@ -61,9 +61,9 @@ SIEM へ送ります。
 
 ## 攻撃を止める様子を見る
 
-**HardBase で硬化したコンテナ**上で、わざと脆弱なサービスを動かし、バッファオーバーフロー RCE の
-後に攻撃者のペイロードが行うこと — `curl` で次の段階を取得し、`echo` でスクリプトを書いて実行する —
-を再現しました。すべての手順が硬化によって止められ、試みは監視側が検知します。
+**HardBase で硬化したコンテナ**上で、わざと脆弱なサービスを動かしました。本物のメモリ破壊バグを
+突くのではなく、エンドポイントが、RCE の *後* に攻撃者のペイロードが行う動作 — `curl` で次の段階を
+取得し、`echo` でスクリプトを書いて実行する — を実行します。すべての手順が硬化によって止められました。
 
 <div align="center">
 <img alt="HardBase コンテナ内で RCE ペイロードが各段階で止められる様子" src="docs/assets/detection-proof.png" width="820">
@@ -78,16 +78,21 @@ SIEM へ送ります。
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied   # …が noexec
 ```
 
-次の段階も、シェルも取れず、何も残らず、何も実行できません。さらに監視側がその動きを報告します。
-以下は、コンテナへの `exec` 試行に対する実際の `sentinel` イベントです。
+次の段階も、シェルも取れず、何も残らず、何も実行できません。
+
+試みは2つのレイヤーで**報告**もされます。ホスト側の `docker exec`／`docker run` は sentinel が
+Docker イベントから実機でライブ検知します（今回のテストで確認済み）。
 
 ```json
 {"type":"detection.container_exec","severity":"high","source":"docker","rule":"exec-into-container",
  "message":"Unexpected exec into a HardBase container: vuln-demo","process":{"cmdline":"/bin/sh "}}
 ```
 
-詳しい手順、取得したすべてのログ、コンテナ内部の試みを捉える Falco ルール、そして実際に eBPF が
-使えるホストで何が必要かの正直な注記は、**[docs/detection-demo.ja.md](docs/detection-demo.ja.md)**
+一方、**コンテナ内部**の各段階（上記の `curl`/`sh`/`/tmp` の呼び出しや、読み取り専用ルートへの拒否
+された書き込み）は Falco ルールが捉え、sentinel を経由して SIEM へ流れます。Falco にはカーネルの
+eBPF プローブが必要で、**今回のテスト環境では起動できなかった**ため、これらは発報を確認したのでは
+なくルール検証のみです。詳しい手順、取得したすべてのログ、段階ごとの正確な対応（実機確認済み／
+ルール検証済みの区別）、SIEM への経路は **[docs/detection-demo.ja.md](docs/detection-demo.ja.md)**
 にあります。
 
 ## クイックスタート
