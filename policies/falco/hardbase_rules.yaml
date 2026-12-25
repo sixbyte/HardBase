@@ -94,7 +94,7 @@
     evt.type in (open, openat, openat2) and evt.is_open_write = true and
     evt.rawres < 0 and evt.res = EROFS and hardbase_container
   output: >
-    Denied write to read-only filesystem in HardBase container (file=%fd.name exe=%proc.exepath
+    Denied write to read-only filesystem in HardBase container (file=%fs.path.name exe=%proc.exepath
     container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository)
   priority: WARNING
   tags: [hardbase, filesystem, mitre_persistence]
