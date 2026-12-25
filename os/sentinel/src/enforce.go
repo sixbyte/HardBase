@@ -331,6 +331,12 @@ func nsInum(path string) uint32 {
 	return uint32(n)
 }
 
+// exited tells a process that has ended (or is a zombie) from one we may not look at.
+func exited(pid string) bool {
+	_, err := os.Readlink("/proc/" + pid + "/ns/mnt")
+	return errors.Is(err, os.ErrNotExist)
+}
+
 func cgroupID(pid string) (uint64, error) {
 	b, err := os.ReadFile("/proc/" + pid + "/cgroup")
 	if err != nil {
@@ -431,6 +437,9 @@ func (e *Enforcer) apply(ctx context.Context, id string) error {
 	}
 	pid := strconv.Itoa(ci.State.Pid)
 	cgid, err := cgroupID(pid)
+	if exited(pid) { // a one-shot container that ended while we looked at it: nothing left to protect
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -445,7 +454,10 @@ func (e *Enforcer) apply(ctx context.Context, id string) error {
 		Exempt: [2]uint32{e.hostNS, nsInum(fmt.Sprintf("/proc/%d/ns/mnt", parentPid(ci.State.Pid)))},
 		Exec:   b2u(!v.Exec.blocks()), File: b2u(!v.File.blocks()), Net_: b2u(!v.Network.blocks())}
 	if t.cfg.Mntns == 0 {
-		return fmt.Errorf("container %s is gone", t.ref.Name)
+		if exited(pid) {
+			return nil
+		}
+		return fmt.Errorf("cannot read the mount namespace of %s", t.ref.Name)
 	}
 	if t.cfg.Exempt[1] == t.cfg.Mntns {
 		t.cfg.Exempt[1] = t.cfg.Exempt[0]
