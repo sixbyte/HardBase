@@ -287,7 +287,7 @@ build ステージの中身は出荷されません。runtime ステージにコ
 ```mermaid
 flowchart LR
     dev["開発者<br/>docker compose up -d --build<br/>make status, make test-logging"] -->|"プルリクエスト"| ci["CI: images.yml<br/>lint, ビルド + 硬化チェック,<br/>Trivy スキャン, スモークテスト, ログテスト"]
-    ci -->|"main へのマージ / 週次"| pub["GHCR へ公開<br/>amd64 + arm64, Cosign 署名,<br/>SBOM, provenance"]
+    ci -->|"main へのマージ / 版番号タグ / 週次"| pub["GHCR へ公開<br/>amd64 + arm64, Cosign 署名,<br/>SBOM, provenance"]
     pub --> prod["本番ホスト<br/>docker compose pull<br/>docker compose up -d --no-build"]
     scan["scan.yml 毎日<br/>公開イメージを Trivy で検査"] -->|"修正可能な HIGH/CRITICAL"| pub
     reno["Renovate<br/>Go, ベースイメージ, Actions"] -->|"更新 PR"| ci
@@ -296,17 +296,17 @@ flowchart LR
 本番ホストの手順：
 
 1. **開発環境でビルドして確認する。** `docker compose up -d --build` の後、`make status`（全項目が `OK`）と `make test-logging` を確認します。
-2. **main へマージする。** CI がキャッシュなしで再ビルドし、硬化チェックとスキャンを再実行してから、署名付きのマルチアーキテクチャイメージを `ghcr.io/<owner>/hardbase/<image>:<git sha>` と `:latest` に公開します。
+2. **main へマージする。** CI がキャッシュなしで再ビルドし、硬化チェックとスキャンを再実行してから、署名付きのマルチアーキテクチャイメージを `ghcr.io/<owner>/hardbase/<image>:<git sha>` と `:latest` に公開します。版番号のタグを付けると `:<version>` も公開します（[版のリリース](#版のリリース)を参照）。
 3. **本番ホストをレジストリに向け、バージョンを固定する。** `compose.yaml` と同じ場所の `.env` に書きます。
    ```sh
    REGISTRY=ghcr.io/<owner>/hardbase
-   TAG=<git sha>                 # 本番では latest を使わず固定する
+   TAG=<version>                 # Releases ページの版番号か git sha。本番では latest を使わない
    SYSLOG_ADDR=tls://siem.example.com:6514
    MIN_SEVERITY=low
    ```
 4. **（任意）展開前に署名を検証する。**
    ```sh
-   cosign verify ghcr.io/<owner>/hardbase/nginx:<git sha> \
+   cosign verify ghcr.io/<owner>/hardbase/nginx:<version> \
      --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
@@ -317,7 +317,18 @@ flowchart LR
    docker compose up -d --no-build
    ```
 6. **確認する。** `make status` で稼働中の全コンテナの硬化・ネットワーク・ファイルのルールを確認し、`docker compose run --rm --no-deps sentinel test-event` で SIEM にイベントが届くことを確かめます。
-7. **更新を続ける。** 週次の再ビルドと毎日のスキャンで新しいイメージが公開されます。`TAG` を更新して手順5を繰り返します。
+7. **更新を続ける。** 新しい版が出たら、`TAG` を更新して手順5を繰り返します。公開済みの版は再ビルドしません。セキュリティ修正は次の版で届きます。版と版の間に週次の再ビルドと毎日のスキャンが更新するのは、`:latest` と、現在の main の `:<git sha>` だけです。
+
+### 版のリリース
+
+main に `X.Y.Z` 形式（`v` なし）のタグを付けて push します。
+
+```sh
+git switch main && git pull
+git tag 1.0.1 && git push origin 1.0.1
+```
+
+CI がすべてのイメージを `:1.0.1` としてビルド、署名、スキャンし、その後、マージ済みのプルリクエストを変更点として載せた GitHub Release を作ります。失敗したイメージがあれば、Release は作りません。GitHub の Releases ページでタグを作ることもできます。その場合、CI は書かれた本文をそのまま残しますが、イメージの準備が整う前に Release が公開されます。版番号のタグは移動も再利用もしないでください。毎日のスキャンが修正済みの脆弱性を報告したら、新しい版を出します。`1.0.0` はこの仕組みより前の版で、同じ番号のイメージはありません。
 
 **`ghcr.io/<owner>/secureos` からの移行。** 2026年12月まではこの場所にイメージを公開していました。それより新しいバージョンは `ghcr.io/<owner>/hardbase` にだけあります。各ホストでリポジトリを更新し（`git pull`）、`.env` の `REGISTRY` と `TAG` を同時に変えてから、手順5を繰り返します。`TAG` だけを変えた場合は `docker compose pull` が失敗し、稼働中のコンテナはそのまま動き続けます。`ENFORCE=host` の場合は、`sudo make enforcer-install` も実行してください。古い enforcer は新しいイメージ名を認識せず、遮断できないためです。旧イメージで動いているコンテナも、引き続き監視と遮断の対象です。
 

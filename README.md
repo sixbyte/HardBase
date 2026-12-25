@@ -290,7 +290,7 @@ The build stage never ships: only what you copy into the runtime stage reaches t
 ```mermaid
 flowchart LR
     dev["Developer<br/>docker compose up -d --build<br/>make status, make test-logging"] -->|"pull request"| ci["CI: images.yml<br/>lint, build + hardening check,<br/>Trivy scan, smoke test, log test"]
-    ci -->|"merge to main / weekly"| pub["Publish to GHCR<br/>amd64 + arm64, Cosign signature,<br/>SBOM, provenance"]
+    ci -->|"merge to main / version tag / weekly"| pub["Publish to GHCR<br/>amd64 + arm64, Cosign signature,<br/>SBOM, provenance"]
     pub --> prod["Production hosts<br/>docker compose pull<br/>docker compose up -d --no-build"]
     scan["scan.yml daily<br/>Trivy on published images"] -->|"fixable HIGH/CRITICAL"| pub
     reno["Renovate<br/>Go, base images, Actions"] -->|"update PR"| ci
@@ -299,17 +299,17 @@ flowchart LR
 Steps for a production host:
 
 1. **Build and verify in development.** `docker compose up -d --build`, then `make status` (every check `OK`) and `make test-logging`.
-2. **Merge to main.** CI rebuilds without cache, runs the hardening check again, scans, and publishes signed multi-arch images to `ghcr.io/<owner>/hardbase/<image>:<git sha>` and `:latest`.
+2. **Merge to main.** CI rebuilds without cache, runs the hardening check again, scans, and publishes signed multi-arch images to `ghcr.io/<owner>/hardbase/<image>:<git sha>` and `:latest`. A version tag publishes `:<version>` as well (see [Releasing a version](#releasing-a-version)).
 3. **Point the host at the registry and pin a version.** In `.env` next to `compose.yaml`:
    ```sh
    REGISTRY=ghcr.io/<owner>/hardbase
-   TAG=<git sha>                 # pin; do not use latest in production
+   TAG=<version>                 # from the Releases page, or a git sha; do not use latest in production
    SYSLOG_ADDR=tls://siem.example.com:6514
    MIN_SEVERITY=low
    ```
 4. **Optionally verify the signatures** before rolling out:
    ```sh
-   cosign verify ghcr.io/<owner>/hardbase/nginx:<git sha> \
+   cosign verify ghcr.io/<owner>/hardbase/nginx:<version> \
      --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
@@ -320,7 +320,18 @@ Steps for a production host:
    docker compose up -d --no-build
    ```
 6. **Confirm.** `make status` shows the hardening, network and file rules of every running container, and `docker compose run --rm --no-deps sentinel test-event` proves that your SIEM receives events.
-7. **Stay updated.** The weekly rebuild and daily scan publish new images; update `TAG` and repeat step 5.
+7. **Stay updated.** When a new version is released, update `TAG` and repeat step 5. A version is not rebuilt after its release: security fixes arrive with the next version. Between versions, the weekly rebuild and the daily scan refresh only `:latest` and the `:<git sha>` of the current main.
+
+### Releasing a version
+
+Push a tag of the form `X.Y.Z` (no `v`) on main:
+
+```sh
+git switch main && git pull
+git tag 1.0.1 && git push origin 1.0.1
+```
+
+CI builds, signs and scans every image as `:1.0.1`, then creates the GitHub Release with the merged pull requests as its notes. If an image fails, no release is created. You can also create the tag on the GitHub Releases page; CI then keeps the text you wrote, but the release is visible before its images are ready. Never move or reuse a version tag, and release a new version when the daily scan reports a fixed vulnerability. `1.0.0` predates this: it has no images of that number.
 
 **Moving from `ghcr.io/<owner>/secureos`.** Images were published there until December 2026; newer versions exist only under `ghcr.io/<owner>/hardbase`. On each host, update the checkout (`git pull`), change `REGISTRY` and `TAG` in `.env` together, then repeat step 5. With only `TAG` changed, `docker compose pull` fails and the running containers stay as they are. With `ENFORCE=host`, also run `sudo make enforcer-install`: an older enforcer does not recognise the new image names and would not block them. Containers still running the old images stay monitored and blocked.
 

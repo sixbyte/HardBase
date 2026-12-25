@@ -5,6 +5,7 @@ on:
     paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "tests/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
   push:
     branches: [main]
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]   # a version tag such as 1.0.1 publishes that version and its GitHub Release
     paths: ["os/**", "services/**", "compose.yaml", "Makefile", ".github/workflows/images.yml"]
   # Weekly rebuild (Mon 03:00 JST) to pick up upstream security fixes (Debian, official images)
   schedule:
@@ -20,6 +21,8 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io/${{ github.repository_owner }}/hardbase
+  # Version tag: the version (`latest` stays with main). Otherwise: the commit.
+  IMAGE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
 
 jobs:
   # PR: build with `docker compose` exactly as users do (incl. hardening check) -> scan -> smoke test. No push.
@@ -47,7 +50,7 @@ jobs:
       - if: always()
         run: (cd examples/full-stack && docker compose --profile test logs --no-color | tail -200); make example-clean
 
-  # main: multi-arch build, push and sign, OS images first, then services (buildx attaches SBOM and provenance).
+  # main and version tags: multi-arch build, push and sign, OS images first, then services (buildx attaches SBOM and provenance).
   publish-base:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -73,8 +76,8 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            ${{ env.REGISTRY }}/${{ matrix.image }}:latest
-            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
+            ${{ github.ref_type != 'tag' && format('{0}/{1}:latest', env.REGISTRY, matrix.image) || '' }}
       - uses: sigstore/cosign-installer@v3
       - name: Sign (keyless)
         run: cosign sign --yes "${REGISTRY}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
@@ -103,7 +106,7 @@ jobs:
       - name: Resolve and verify base image
         id: base
         run: |
-          d=$(docker buildx imagetools inspect "${REGISTRY}/${{ matrix.base }}:${{ github.sha }}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          d=$(docker buildx imagetools inspect "${REGISTRY}/${{ matrix.base }}:${IMAGE_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')
           ref="${REGISTRY}/${{ matrix.base }}@${d}"
           cosign verify "$ref" \
             --certificate-identity-regexp "^https://github.com/${{ github.repository }}/" \
@@ -123,11 +126,40 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: |
-            ${{ env.REGISTRY }}/${{ matrix.image }}:latest
-            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
+            ${{ github.ref_type != 'tag' && format('{0}/{1}:latest', env.REGISTRY, matrix.image) || '' }}
       - name: Sign (keyless)
         run: cosign sign --yes "${REGISTRY}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
       - name: Scan pushed image
         run: |
           # Mount the login from docker/login-action so Trivy can pull the private image
           os/tools/scan-image.sh "${REGISTRY}/${{ matrix.image }}@${{ steps.build.outputs.digest }}" -v "$HOME/.docker:/root/.docker:ro"
+
+  # Version tag: create the GitHub Release once every image is published, signed and scanned.
+  release:
+    if: github.event_name != 'pull_request' && github.ref_type == 'tag'
+    needs: publish-services
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create the release
+        run: |
+          # Keep a release that was written by hand (e.g. when the tag was created on the Releases page)
+          if gh release view "$IMAGE_TAG" > /dev/null 2>&1; then
+            echo "Release $IMAGE_TAG already exists, left unchanged"
+            exit 0
+          fi
+          cat > notes.md <<EOF
+          Signed images for amd64 and arm64. To use them, set this in \`.env\`:
+
+          \`\`\`sh
+          REGISTRY=${REGISTRY}
+          TAG=${IMAGE_TAG}
+          \`\`\`
+
+          Then run \`docker compose pull && docker compose up -d --no-build\`.
+          EOF
+          gh release create "$IMAGE_TAG" --verify-tag --title "HardBase $IMAGE_TAG" --notes-file notes.md --generate-notes
