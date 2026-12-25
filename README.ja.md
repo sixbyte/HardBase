@@ -16,6 +16,7 @@ SIEM へ送ります。
 ![hardening: build-enforced](https://img.shields.io/badge/%E7%A1%AC%E5%8C%96-%E3%83%93%E3%83%AB%E3%83%89%E6%99%82%E3%81%AB%E5%BC%B7%E5%88%B6-16a34a)
 ![runtime: read-only · non-root · cap-drop ALL](https://img.shields.io/badge/%E5%AE%9F%E8%A1%8C%E6%99%82-read--only%20%C2%B7%20non--root%20%C2%B7%20cap--drop%20ALL-0ea5e9)
 ![monitoring: syslog · SIEM](https://img.shields.io/badge/%E7%9B%A3%E8%A6%96-syslog%20%C2%B7%20SIEM-f97316)
+[![license: Apache 2.0](https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-Apache%202.0-64748b)](LICENSE)
 
 [English](README.md) · AI コーディングエージェント向け：[AGENTS.md](AGENTS.md)
 
@@ -49,7 +50,7 @@ SIEM へ送ります。
 
 | | 公式 `nginx:1.29` | `hardbase/nginx` |
 | --- | --- | --- |
-| イメージサイズ | 約 240 MB | **約 42 MB** |
+| イメージサイズ | 約 240 MB | **約 29 MB** |
 | 実行ファイル数 | 450 | **1**（`/usr/sbin/nginx`） |
 | setuid / setgid ファイル | 11 | **0** |
 | シェル / パッケージマネージャ | あり | **なし** |
@@ -193,10 +194,10 @@ sequenceDiagram
 
 | サービス | コメントを外すもの | イメージサイズ |
 | --- | --- | --- |
-| nginx | `nginx`、ネットワーク `frontend` | 約42MB |
-| サンプル Web アプリ | `web`、ネットワーク `frontend` と `backend` | 約23MB |
-| PostgreSQL 17 | `db`、`db-init`、`secrets-init`、ネットワーク `backend`、ボリューム `db-data`・`db-secrets`・`redis-secrets` | 約113MB（公式イメージは約670MB） |
-| Redis 8 | `redis`、`secrets-init`、ネットワーク `backend`、ボリューム `redis-data`・`redis-secrets`・`db-secrets` | 約63MB |
+| nginx | `nginx`、ネットワーク `frontend` | 約29MB |
+| サンプル Web アプリ | `web`、ネットワーク `frontend` と `backend` | 約24MB |
+| PostgreSQL 17 | `db`、`db-init`、`secrets-init`、ネットワーク `backend`、ボリューム `db-data`・`db-secrets`・`redis-secrets` | 約115MB（公式イメージは約670MB） |
+| Redis 8 | `redis`、`secrets-init`、ネットワーク `backend`、ボリューム `redis-data`・`redis-secrets`・`db-secrets` | 約65MB |
 
 そのあと、もう一度 `docker compose up -d` を実行します。PostgreSQL と Redis のパスワードは初回起動時に生成され、サービスごとのボリュームに保存されます。distroless の DB イメージにはシェルがないため、`initdb` は公式イメージで動く一時コンテナ `db-init` で1回だけ実行されます。常駐するのは硬化済みのイメージだけです。
 
@@ -208,7 +209,7 @@ sequenceDiagram
 
 | | `base-static` | `base-glibc` |
 | --- | --- | --- |
-| サイズ | 約1MB | 約23MB |
+| サイズ | 約1.5MB | 約24MB |
 | 中身 | CA 証明書、タイムゾーン（UTC, Asia）、`/etc/passwd`、`/etc/group`、`/tmp` | `base-static` の中身に加えて glibc、libgcc、libstdc++、OpenSSL 3、zlib、C.UTF-8 ロケール |
 | 向いているもの | 静的リンクのバイナリ：Go（`CGO_ENABLED=0`、または `sample-web` のような static-pie）、Rust（musl）、静的リンクの C | 動的リンクのソフトウェア：nginx、PostgreSQL、Redis、多くの apt パッケージ、C/C++、Rust（glibc）、コピーして持ち込む Python/Node ランタイム |
 | 攻撃対象領域 | 自分のバイナリだけ | 自分のバイナリと上記の共有ライブラリ |
@@ -552,3 +553,14 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 - 学習によるサービス別 seccomp プロファイルとワークロード許可リスト
 - Kubernetes マニフェスト（Kustomize）と Argo CD
 - イミュータブルなノードOS
+
+## ライセンス
+
+このリポジトリのコードは [Apache License 2.0](LICENSE) で提供します。ただし、次のものを除きます。
+
+| パス | ライセンス |
+| --- | --- |
+| `os/sentinel/bpf/enforce.bpf.c` と、それをコンパイルした `os/sentinel/src/enforce.o` | GPL-2.0 または MIT（どちらかを選択）。遮断機能が使うカーネル関数の一部は、GPL 互換のプログラムからしか呼び出せないため |
+| `os/sentinel/src/vendor/` | 第三者の Go ライブラリ。それぞれのディレクトリにあるライセンスに従います |
+
+**ビルドしたイメージには、このライセンスの対象ではないソフトウェアが含まれます。** nginx・Redis・PostgreSQL と Debian パッケージには、それぞれのライセンスが適用されます。各イメージの `/usr/share/doc/<パッケージ>/copyright` と `/usr/share/licenses/` にライセンス文が入っています。記録済みのパッケージやソフトウェアのライセンス文が欠けていると、ビルドは失敗します。イメージを再配布したりサービスとして提供したりする前に確認してください。たとえば Redis 8 のライセンスは RSALv2・SSPLv1・AGPLv3 からの選択です（[Redis のライセンス](https://redis.io/legal/licenses/)）。

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copies the files of installed Debian packages into $1 (rootfs). Build stage only.
-# Leaves out executables, docs and locales, and keeps dpkg status.d entries for vulnerability scanners.
+# Leaves out executables, docs and locales. Keeps the licenses, and dpkg status.d entries for vulnerability scanners.
 set -eu
 R="$1"; shift
 mkdir -p "$R/var/lib/dpkg/status.d"
@@ -17,6 +17,8 @@ for p in "$@"; do
   done
   name=$(dpkg-query -W -f='${Package}' "$p")
   dpkg-query -s "$p" > "$R/var/lib/dpkg/status.d/$name"
+  mkdir -p "$R/usr/share/doc/$name"
+  cp -L "/usr/share/doc/$name/copyright" "$R/usr/share/doc/$name/copyright"
 done
 # usrmerge: /lib and /lib64 are symlinks into /usr
 for d in lib lib64; do

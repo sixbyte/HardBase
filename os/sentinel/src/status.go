@@ -51,9 +51,9 @@ type PolicyView struct {
 	Connect  []string `json:"connect"`
 	Egress   []string `json:"egress"`
 	Writable []string `json:"writable"`
-	// OnViolation says what happens outside the policy; Enforced whether blocking is in force now.
+	// OnViolation says what happens outside the policy; Enforced which kinds the enforcer covers now.
 	OnViolation map[string]string `json:"on_violation"`
-	Enforced    bool              `json:"enforced"`
+	Enforced    map[string]bool   `json:"enforced"`
 	Notes       []Check           `json:"notes,omitempty"`
 }
 
@@ -91,7 +91,10 @@ func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []str
 	for _, k := range []string{kindExec, kindFile, kindNetwork} {
 		v.OnViolation[k] = pol.OnViolation.of(k).String()
 	}
-	v.Enforced = enf != nil && slices.Contains(enf.Containers, shortID(ci.ID))
+	v.Enforced = map[string]bool{}
+	for _, k := range []string{kindExec, kindFile, kindNetwork} {
+		v.Enforced[k] = enf != nil && enf.Checks[k] == "working" && slices.Contains(enf.Containers, shortID(ci.ID))
+	}
 	note := func(status, name, detail string) { v.Notes = append(v.Notes, Check{status, name, detail}) }
 	// ports the image exposes but the policy does not list
 	allowed := map[string]bool{}
@@ -366,7 +369,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	}
 	u := ci.Config.User
 	enforcer := isEnforcer(ci) // root and the host PID namespace are what it is for
-	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)"))
+	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)")+map[bool]string{true: " (expected: loads the kernel checks)"}[enforcer])
 	add(hc.ReadonlyRootfs, "read-only root filesystem", "")
 	dropAll := false
 	for _, c := range hc.CapDrop {
@@ -397,7 +400,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 		}
 	}
 	sort.Strings(hostNS)
-	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ","))
+	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ",")+map[bool]string{true: "pid is expected here"}[enforcer])
 	sockDetail := "not mounted"
 	for _, m := range ci.Mounts {
 		if strings.HasSuffix(m.Source, "docker.sock") {
@@ -509,17 +512,22 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 			"execution from /tmp, /dev/shm or memfd -> critical"+f,
 			"read of service-account tokens or another process's environ -> error"+f,
 			"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)
-		if pol != nil {
+		if enforcer {
+			st.Detections = append(st.Detections, "stopping it, or a check that does not work -> medium / high")
+		} else if pol != nil {
 			st.Policy = policyView(pol, &st, ci, peers, enf)
-			if st.Policy.Enforced {
-				f = ""
+			by := func(kind string) string { // the enforcer reports these without Falco
+				if st.Policy.Enforced[kind] {
+					return ""
+				}
+				return f
 			}
 			st.Detections = append(st.Detections,
-				"process outside policy executables -> critical"+f,
-				"file write outside policy writable paths -> error"+f,
-				"listening on a port not in policy listen -> critical"+f,
-				"connection to a container / private address not in policy connect -> error"+f,
-				"connection to the internet not in policy egress -> critical"+f)
+				"process outside policy executables -> critical"+by(kindExec),
+				"file write outside policy writable paths -> high"+by(kindFile),
+				"listening on a port not in policy listen -> critical"+by(kindNetwork),
+				"connection to a container / private address not in policy connect -> high"+by(kindNetwork),
+				"connection to the internet not in policy egress -> critical"+by(kindNetwork))
 			for _, n := range st.Policy.Notes {
 				if n.Status == "warn" {
 					st.Warnings++
@@ -627,9 +635,17 @@ func printReport(r StatusReport) {
 			fmt.Fprintf(w, "    connect to  : %s\n", orDash(strings.Join(p.Connect, "; "), "none (any connection to a container is detected)"))
 			fmt.Fprintf(w, "    internet    : %s\n", orDash(strings.Join(p.Egress, "; "), "none (any outbound connection is detected)"))
 			fmt.Fprintf(w, "    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports\n")
+			var off []string
+			for _, k := range []string{kindExec, kindFile, kindNetwork} {
+				if !p.Enforced[k] {
+					off = append(off, k)
+				}
+			}
 			state := "in force"
-			if !p.Enforced {
+			if len(off) == 3 {
 				state = "NOT in force: enforcer not running or container not covered"
+			} else if len(off) > 0 {
+				state = "in force except " + strings.Join(off, ", ") + ": the check does not work on this kernel"
 			}
 			fmt.Fprintf(w, "    outside it  : exec: %s | file: %s | network: %s  (%s)\n",
 				p.OnViolation[kindExec], p.OnViolation[kindFile], p.OnViolation[kindNetwork], state)

@@ -53,6 +53,19 @@ func main() {
 	result("mkdir-unlisted", os.Mkdir("/data/dir", 0o700))
 	result("symlink-unlisted", os.Symlink("/tmp/file", "/data/link"))
 	result("write-dev", w("/dev/null"))
+	result("reopen-proc-fd", func() error { // what nginx does with /dev/stdout, on a name the kernel has not cached
+		r, w, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		defer w.Close()
+		f, err := os.OpenFile(fmt.Sprintf("/proc/self/fd/%d", w.Fd()), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		if err == nil {
+			f.Close()
+		}
+		return err
+	}())
 
 	peer := os.Getenv("PEER")
 	result("connect-loopback", func() error {

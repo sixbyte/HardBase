@@ -12,6 +12,10 @@ ENV CGO_ENABLED=1 GOFLAGS=-trimpath
 ARG LDFLAGS="-s -w -buildid= -linkmode=external -extldflags=-static-pie"
 RUN go build -buildmode=pie -tags netgo,osusergo -ldflags="${LDFLAGS}" -o /rootfs/app/web . \
  && go build -buildmode=pie -tags netgo,osusergo -ldflags="${LDFLAGS}" -o /rootfs/app/healthcheck ./cmd/healthcheck
+COPY --from=tools collect-licenses.sh /usr/local/bin/collect-licenses.sh
+# Licenses of what the static binaries contain: Go and glibc
+RUN collect-licenses.sh /rootfs go /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/local/go/src/vendor \
+ && collect-licenses.sh /rootfs glibc /usr/share/doc/libc6-dev/copyright /usr/share/doc/libgcc-*-dev/copyright
 
 FROM base AS runtime
 COPY --from=build /rootfs/ /

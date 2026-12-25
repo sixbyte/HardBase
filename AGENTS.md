@@ -49,6 +49,7 @@ Do these steps in order. Do not skip the checks.
 2. **Copy** the template's `Dockerfile` and `policy.yaml` to `services/<name>/`. Replace every `TODO`.
 3. **Dockerfile** (4 stages, keep their order and names):
    - `build`: install / compile anything. Put runtime files under `/rootfs` at their final paths. For existing software use `collect.sh /rootfs <executables> <config files>`; it copies shared libraries automatically and records their Debian packages for the vulnerability scan. If the software itself is not a Debian package, also call `record-component.sh /rootfs <name> "$(<binary> --version)"` (name as in the Bitnami vulnerability database) and add the image to the list in `os/tools/scan-image.sh`.
+   - `build`, licenses: `collect.sh` copies those of Debian packages. For everything else (upstream software, language runtimes and dependencies) call `collect-licenses.sh /rootfs <name> <license file or directory>`; examples: `services/redis`, `os/sentinel`.
    - `runtime`: `FROM base` + `COPY --from=build /rootfs/ /`. Nothing else.
    - `check`: `harden-check.sh --policy /policy.yaml /target`. Do not remove it or pass extra arguments to make it pass.
    - final: `FROM runtime`, copy `/hardened.txt` and `policy.yaml`, `LABEL io.hardbase.hardened="passed"`, non-root `USER`, exec-form `ENTRYPOINT`.
@@ -98,6 +99,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | --- | --- |
 | `HARDEN-CHECK FAIL: unexpected executables: /x` | `/x` is in the image but not in `policy.yaml` `executables`. Remove it from `/rootfs` or, if needed, add it to the policy. |
 | `HARDEN-CHECK FAIL: forbidden binary: /usr/bin/sh` | A shell got copied (often via `collect.sh` of a directory). Copy only the files you need. |
+| `HARDEN-CHECK FAIL: no license text for x` | Copy the license of `x` with `collect-licenses.sh`. Do not remove the check. |
 | `SCAN FAIL: ... not scanned` | Trivy found no package records or SBOM in the image. Copy libraries with `collect.sh` and record the software with `record-component.sh`. Do not remove the check. |
 | `exec /app/x: no such file or directory` | Dynamic binary on `base-static`, or a Go binary built with `-buildmode=pie` and `CGO_ENABLED=0`. Use `base-glibc`, or build static-pie as in `services/sample-web`. |
 | `Read-only file system` at start | A path the service writes to is missing from compose `tmpfs`/volumes (and from `writable`). |

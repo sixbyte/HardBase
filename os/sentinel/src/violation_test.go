@@ -162,3 +162,12 @@ func TestLimiter(t *testing.T) {
 		t.Error("a new window must report again")
 	}
 }
+
+func TestExited(t *testing.T) {
+	if exited("self") {
+		t.Error("a running process counts as exited")
+	}
+	if !exited("4194305") { // above the largest pid Linux hands out
+		t.Error("a missing process counts as running")
+	}
+}
