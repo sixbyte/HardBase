@@ -199,7 +199,7 @@ MIN_SEVERITY=low</pre></div>
 <h2>Add detection with Falco</h2>
 <p>Falco is a separate open-source tool that watches system calls. HardBase generates its rules from your policies. Use it to detect steps outside a policy without blocking them. Blocking does not need it.</p>
 <div class="code"><pre>docker compose --profile falco up -d</pre></div>
-<p>Falco needs a privileged container. <code>policies/host.yaml</code> also lists which programs on the server itself may connect to the internet, and Falco reports the others. We have checked that the rules load, but have not yet seen them fire on live traffic, so test them on your server first.</p>
+<p>Falco needs a privileged container. We have checked that the rules load, but have not yet seen them fire on live traffic, so test them on your server first.</p>
 </section>
 
 <section id="status">
@@ -260,7 +260,6 @@ make status</pre></div>
 <li>It does not prevent the exploitation of a bug, such as a buffer overflow, and does not detect the moment of the break-in.</li>
 <li>It does not detect harmful use of permitted actions, or data hidden in DNS lookups.</li>
 <li>The kernel checks start once the enforcer has seen the container’s start event. In the moments before that, only the image and the container settings protect it.</li>
-<li>The enforcer covers containers. It does not watch or block programs that run directly on the server.</li>
 <li>If you stop the enforcer, blocking ends. The stop is reported. If the enforcer crashes, containers that are already running stay protected.</li>
 <li>If the kernel does not accept the checks, HardBase reports this and goes on monitoring without blocking.</li>
 </ul>

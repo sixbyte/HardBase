@@ -103,7 +103,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 .map{display:grid;gap:22px}
 .map svg{display:block;width:100%;height:auto;font-family:var(--sans)}
 .map .zone{fill:#ffffff0a;stroke:var(--line);stroke-width:1.5}
-.map .host{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:3 6}
 .map .watch{fill:#ffffff0d;stroke:var(--bone);stroke-width:2}
 .map .wt{fill:var(--bone);font-size:15px;font-weight:650}
 .map .zt{fill:var(--fog);font-size:14px}
