@@ -215,7 +215,7 @@ make status ARGS=--json                                  # for scripts</pre></di
 <section id="production">
 <h2>Run it in production</h2>
 <p>Production servers should not build images. Build once, publish to a registry, and pin the version.</p>
-<div class="note"><p>On 25 December 2026 the project’s own images on GitHub’s registry could not be pulled without signing in. Until that changes, publish from your own fork: its <code>images</code> workflow builds, checks and signs the images when run on <code>main</code>.</p></div>
+<div class="note"><p>The project’s own images are public: set <code>&lt;owner&gt;</code> to <code>sixbyte</code> and pull them without signing in. To publish your own, fork the repository: its <code>images</code> workflow builds, checks and signs the images when run on <code>main</code>.</p></div>
 <ol><li>Set the registry and a fixed version in <code>.env</code>:</li></ol>
 <div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/hardbase
 TAG=&lt;git sha&gt;</pre></div>
