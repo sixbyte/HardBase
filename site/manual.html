@@ -259,7 +259,7 @@ kubectl -n hardbase-system rollout status daemonset/hardbase-monitor</pre></div>
   /app/sentinel test-event
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
   /app/sentinel status</pre></div>
-<p>Falco is not needed. <code>kubectl exec</code> is not reported, so record it with the audit log of the API server. <code>kubectl debug</code> is reported, and so is every program outside the policy.</p>
+<p>Falco is not needed. <code>kubectl exec</code> is not reported, so record it with the audit log of the API server. <code>kubectl debug</code> is reported, and so is every program outside the policy. To examine a pod, see <a href="#inspect">Look inside a container</a>.</p>
 <h3>Turn on blocking</h3>
 <p>The monitoring only reports at first. Let the services do their normal work, and add what is legitimate to their policies. When no such events are left, add this line to the same <code>kustomization.yaml</code> and apply the overlay again:</p>
 <div class="code"><pre>components: [../../components/blocking]</pre></div>
@@ -293,12 +293,50 @@ kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
 <tr><td><code>HARDEN-CHECK FAIL: unexpected executables: /x</code></td><td>Remove <code>/x</code> from the image or, if the service needs it, add it to <code>executables</code>.</td></tr>
 <tr><td><code>HARDEN-CHECK FAIL: forbidden binary</code></td><td>A shell or a tool was copied in, often with a whole directory. Copy only the files you need.</td></tr>
 <tr><td><code>exec /app/x: no such file or directory</code></td><td>The program needs shared libraries. Use <code>base-glibc</code>.</td></tr>
+<tr><td><code>exec: "sh": executable file not found in $PATH</code></td><td>The image has no shell. See <a href="#inspect">Look inside a container</a>.</td></tr>
 <tr><td><code>Read-only file system</code></td><td>Add the path as a <code>tmpfs</code> or volume, and to <code>writable</code>.</td></tr>
 <tr><td><code>Operation not permitted</code> with blocking on</td><td>Find the <code>detection.policy_violation</code> event. If the action is legitimate, add it to the policy and run <code>make policy</code>.</td></tr>
 <tr><td>The <code>policy</code> service exits with 1</td><td>A <code>policy.yaml</code> has an error. <code>docker compose logs policy</code> names the file and the field.</td></tr>
 <tr><td><code>agent.enforcer_silent</code></td><td>Look at <code>docker compose logs enforcer</code>. With <code>ENFORCE=host</code>, use <code>systemctl status hardbase-enforcer</code>.</td></tr>
 <tr><td>Falco: <code>unable to configure the libpman state</code></td><td>This environment does not allow eBPF. Run Falco on a regular Linux server.</td></tr>
 </tbody></table>
+<h3 id="inspect">Look inside a container</h3>
+<p>The images contain no shell, <code>ls</code> or <code>curl</code>, so <code>docker exec</code> and <code>kubectl exec</code> cannot open a shell, and <code>kubectl cp</code> does not work. Start with what needs no tools inside:</p>
+<table><thead><tr><th>To see</th><th>Docker</th><th>Kubernetes</th></tr></thead><tbody>
+<tr><td>Log of the service</td><td><code>docker compose logs nginx</code></td><td><code>kubectl -n hardbase logs &lt;pod&gt;</code>, with <code>--previous</code> after a crash</td></tr>
+<tr><td>Settings and policy</td><td><code>make status</code></td><td><a href="#kubernetes">Status of a node</a></td></tr>
+<tr><td>Why it stopped</td><td><code>docker compose ps -a</code></td><td><code>kubectl -n hardbase describe pod &lt;pod&gt;</code></td></tr>
+<tr><td>A file of the image</td><td><code>docker compose cp nginx:/etc/nginx/nginx.conf .</code></td><td>Use a debug container</td></tr>
+</tbody></table>
+<p>The log commands show what a service writes to standard output and standard error. If your own app logs only to a file, change that first.</p>
+<p>For anything else, start a second container with tools next to the running one. The service keeps running, and its image does not change.</p>
+<h3>Debug container with Docker</h3>
+<div class="code"><pre>C=$(docker compose ps -q nginx)
+docker run --rm -it --user "$(docker inspect -f '{{.Config.User}}' "$C")" \
+  --network "container:$C" --pid "container:$C" busybox</pre></div>
+<h3>Debug container with Kubernetes</h3>
+<div class="code"><pre>cat &gt; debug.yaml &lt;&lt;'EOF'
+securityContext:
+  runAsUser: 65532      # nginx and web; 999 for PostgreSQL and Redis
+  runAsGroup: 65532
+  readOnlyRootFilesystem: true
+EOF
+kubectl -n hardbase get pods
+kubectl -n hardbase debug -it &lt;pod&gt; --image=busybox --target=nginx \
+  --profile=restricted --custom=debug.yaml -- sh</pre></div>
+<p><code>--target</code> is the name of the container in the pod: <code>nginx</code>, <code>web</code>, <code>postgres</code> or <code>redis</code>. Without <code>debug.yaml</code>, the cluster refuses the debug container, because the namespace accepts only containers that do not run as root and have a read-only root filesystem.</p>
+<h3>What you can do in it</h3>
+<div class="code"><pre>ps                         # processes of the service
+netstat -tln               # ports it listens on
+nc -zv -w 2 web 8080       # can it reach another service?
+ls /proc/1/root/etc/nginx  # its files are under /proc/1/root</pre></div>
+<ul>
+<li>The user and the group must both be those of the service. With another user, root included, you see processes and the network but no files. For your own service, use the numbers after <code>USER</code> in its Dockerfile.</li>
+<li>The debug container has the network of the service, so Docker networks and NetworkPolicies apply to it too. The <code>policy.yaml</code> of the service does not: a connection that works here can still be blocked for the service.</li>
+<li>It can change files in the writable paths of the service, such as <code>/tmp</code> and data volumes.</li>
+<li>Kubernetes reports it as <code>detection.debug_container</code> with severity <code>high</code>. Docker records only a normal <code>container.start</code>.</li>
+<li>Type <code>exit</code> to end it. Docker then removes the container. Kubernetes keeps it in the pod’s list, and keeps what you typed in its log, until you delete the pod.</li>
+</ul>
 </section>
 
 <section id="limits">
