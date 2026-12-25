@@ -215,12 +215,12 @@ make status ARGS=--json                                  # スクリプト用</p
 <section id="production">
 <h2>本番環境で使う</h2>
 <p>本番サーバではイメージをビルドしません。一度だけビルドしてレジストリに公開し、バージョンを固定して使います。</p>
-<div class="note"><p>2026年12月25日の時点では、GitHubのレジストリにある公式のHardBaseイメージは、サインインせずに取得できませんでした。取得できるようになるまでは、リポジトリをフォークし、ご自身のレジストリに公開してください。フォークの<code>main</code>で<code>images</code>ワークフローを実行すると、ビルド、検査、署名まで行います。レジストリのパスには、以前のプロジェクト名<code>secureos</code>が残っています。</p></div>
+<div class="note"><p>2026年12月25日の時点では、GitHubのレジストリにある公式のHardBaseイメージは、サインインせずに取得できませんでした。取得できるようになるまでは、リポジトリをフォークし、ご自身のレジストリに公開してください。フォークの<code>main</code>で<code>images</code>ワークフローを実行すると、ビルド、検査、署名まで行います。</p></div>
 <ol><li><code>.env</code>に、レジストリと固定するバージョンを書きます。</li></ol>
-<div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/secureos
+<div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/hardbase
 TAG=&lt;git sha&gt;</pre></div>
 <ol start="2"><li>イメージがどこでビルドされたかを確かめるには、署名を検証します。</li></ol>
-<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/secureos/nginx:&lt;git sha&gt; \
+<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/hardbase/nginx:&lt;git sha&gt; \
   --certificate-identity-regexp 'https://github.com/&lt;owner&gt;/&lt;repo&gt;/.github/workflows/images.yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com</pre></div>
 <ol start="3"><li>ビルドせずに起動し、結果を確認します。</li></ol>

@@ -85,8 +85,9 @@ services:
       WEBHOOK_FORMAT: ${WEBHOOK_FORMAT:-raw}
       MIN_SEVERITY: ${MIN_SEVERITY:-info}
       HEARTBEAT_INTERVAL: ${HEARTBEAT_INTERVAL:-1h}
-      # Images treated as HardBase-managed (stricter rules apply)
-      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/secureos/}
+      # Images treated as HardBase-managed (stricter rules apply). <registry>/hardbase/ always is.
+      # secureos is the path used until December 2026: keep it for hosts that still run those images.
+      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/hardbase/,ghcr.io/sixbyte/secureos/}
     mem_limit: 64m
     cpus: 0.5
     volumes:
@@ -125,7 +126,7 @@ services:
     image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
     user: "0:0"   # the Docker socket belongs to root
     environment:
-      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/secureos/}
+      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/hardbase/,ghcr.io/sixbyte/secureos/}
       ENFORCE_HOOKS: ${ENFORCE_HOOKS:-auto}   # auto | lsm | fmod_ret
     mem_limit: 128m
     cpus: 0.5

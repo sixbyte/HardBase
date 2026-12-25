@@ -3,7 +3,8 @@
 # writes, ports and destinations) are generated from services/<name>/policy.yaml
 # by `sentinel policy compile` into hardbase_policy_rules.yaml.
 
-# "/secureos/" is the registry path CI publishes to (ghcr.io/<owner>/secureos, the former project name)
+# CI publishes to ghcr.io/<owner>/hardbase. "/secureos/" is the path it used until December 2026;
+# hosts still running those images must stay monitored.
 - macro: hardbase_container
   condition: >
     container.image.repository startswith "hardbase/" or

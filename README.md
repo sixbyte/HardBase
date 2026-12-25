@@ -299,21 +299,21 @@ flowchart LR
 Steps for a production host:
 
 1. **Build and verify in development.** `docker compose up -d --build`, then `make status` (every check `OK`) and `make test-logging`.
-2. **Merge to main.** CI rebuilds without cache, runs the hardening check again, scans, and publishes signed multi-arch images to `ghcr.io/<owner>/secureos/<image>:<git sha>` and `:latest`.
+2. **Merge to main.** CI rebuilds without cache, runs the hardening check again, scans, and publishes signed multi-arch images to `ghcr.io/<owner>/hardbase/<image>:<git sha>` and `:latest`.
 3. **Point the host at the registry and pin a version.** In `.env` next to `compose.yaml`:
    ```sh
-   REGISTRY=ghcr.io/<owner>/secureos
+   REGISTRY=ghcr.io/<owner>/hardbase
    TAG=<git sha>                 # pin; do not use latest in production
    SYSLOG_ADDR=tls://siem.example.com:6514
    MIN_SEVERITY=low
    ```
 4. **Optionally verify the signatures** before rolling out:
    ```sh
-   cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
+   cosign verify ghcr.io/<owner>/hardbase/nginx:<git sha> \
      --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
-   `<repo>` is the name the GitHub repository had when the image was built. The registry path still uses the former project name, `secureos`.
+   `<repo>` is the name the GitHub repository had when the image was built.
 5. **Deploy without building.** Production hosts need no source build, compilers or apt access:
    ```sh
    docker compose pull
@@ -321,6 +321,8 @@ Steps for a production host:
    ```
 6. **Confirm.** `make status` shows the hardening, network and file rules of every running container, and `docker compose run --rm --no-deps sentinel test-event` proves that your SIEM receives events.
 7. **Stay updated.** The weekly rebuild and daily scan publish new images; update `TAG` and repeat step 5.
+
+**Moving from `ghcr.io/<owner>/secureos`.** Images were published there until December 2026; newer versions exist only under `ghcr.io/<owner>/hardbase`. On each host, update the checkout (`git pull`), change `REGISTRY` and `TAG` in `.env` together, then repeat step 5. With only `TAG` changed, `docker compose pull` fails and the running containers stay as they are. With `ENFORCE=host`, also run `sudo make enforcer-install`: an older enforcer does not recognise the new image names and would not block them. Containers still running the old images stay monitored and blocked.
 
 ## Service policies: what each service may do
 

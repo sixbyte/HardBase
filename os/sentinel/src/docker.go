@@ -148,12 +148,7 @@ type Watcher struct {
 }
 
 func (w *Watcher) managed(image string) bool {
-	for _, p := range w.prefixes {
-		if p != "" && strings.HasPrefix(image, p) {
-			return true
-		}
-	}
-	return false
+	return managedImage(w.prefixes, image)
 }
 
 func (w *Watcher) info(ctx context.Context, id string) *containerInfo {
