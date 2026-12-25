@@ -185,6 +185,7 @@ sequenceDiagram
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
 | `policies/` | ポリシーの書式とサンプル、HardBase 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
+| `site/` | 紹介サイト：トップページとマニュアル（英語・日本語）。ビルド不要の静的ファイル |
 | `docs/` | 検知の実証とその取得ログ |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
 

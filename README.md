@@ -188,6 +188,7 @@ sequenceDiagram
 | `templates/` | Dockerfile templates for your own services |
 | `examples/full-stack/` | A complete stack with every service enabled, plus the log output test |
 | `policies/` | Policy format and samples, Falco rules for HardBase; seccomp and workload profiles (planned) |
+| `site/` | The website: home page and manual in English and Japanese (static files, no build step) |
 | `docs/` | The detection demonstration and its captured logs |
 | `.github/workflows/` | CI, weekly rebuild, daily vulnerability scan |
 

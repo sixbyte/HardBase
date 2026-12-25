@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HardBaseマニュアル</title>
+<meta name="claude:search" content="Japanese manual for HardBase, hardened container images with built-in monitoring. Step-by-step setup, service policies, blocking, logs, production use, troubleshooting and limits, with commands to copy and a table of contents. A documentation page in light and dark themes.">
+<meta name="description" content="HardBaseの導入、サービスの追加、ポリシー、遮断、SIEMへのログ送信の手順。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
+<link rel="alternate" hreflang="en" href="../manual.html">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+JP:wght@400..800&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="manual">
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top">
+  <a class="brand" href="index.html">HardBase</a>
+  <a href="manual.html" aria-current="page">マニュアル</a>
+  <a class="gh" href="https://github.com/sixbyte/HardBase">GitHub</a>
+  <a href="../manual.html" lang="en" hreflang="en">English</a>
+</header>
+<div class="docwrap"><div class="doc">
+<nav class="toc" aria-label="目次">
+<a href="#requirements">必要なもの</a>
+<a href="#install">導入して監視を始める</a>
+<a href="#example">サンプル一式を動かす</a>
+<a href="#services">nginx・PostgreSQL・Redisを追加する</a>
+<a href="#own-app">自作アプリを堅牢にする</a>
+<a href="#policy">ポリシーを書く</a>
+<a href="#blocking">遮断を有効にする</a>
+<a href="#logs">syslogやSIEMへログを送る</a>
+<a href="#falco">Falcoで検知を加える</a>
+<a href="#status">状態を確認する</a>
+<a href="#production">本番環境で使う</a>
+<a href="#updates">最新の状態に保つ</a>
+<a href="#problems">よくある問題と対処</a>
+<a href="#limits">制限と未検証の環境</a>
+</nav>
+<main id="main">
+<h1>マニュアル</h1>
+<p>HardBaseを導入し、サービスを追加して、それぞれに許可する動作を決めるまでの手順です。最初の3つの章だけで、動作を確認できます。</p>
+
+<section id="requirements">
+<h2>必要なもの</h2>
+<ul>
+<li>Linuxサーバと、Docker Engine 24以降、Compose 2.24.7以降。<code>git</code>、<code>make</code>、<code>curl</code>も使います。</li>
+<li>遮断を使う場合：cgroup v2と、BTF付きのカーネル5.15以降。現行のUbuntu、Debian、RHELは標準で対応しています。</li>
+<li>Falco（任意）を使う場合：BTF付きのカーネル5.8以降と、特権コンテナを起動できる権限。</li>
+</ul>
+</section>
+
+<section id="install">
+<h2>導入して監視を始める</h2>
+<div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+docker compose up -d
+make status</pre></div>
+<p>初回は最小構成のイメージをビルドし、2つのコンテナを起動します。<code>enforcer</code>がDockerのイベントを読み取り、<code>sentinel</code>がログの記録と送信を行います。この時点では、アプリは動かず、何も遮断しません。</p>
+<p><code>make status</code>は、全コンテナの設定を一覧で表示します。<code>sentinel</code>の各項目が<code>[ OK ]</code>になっていれば正常です。</p>
+<h3>ビルド中にdeb.debian.orgへ接続できない場合</h3>
+<div class="code"><pre>APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d</pre></div>
+<p>Debianの最新の修正が適用されないため、ネットワークの制約がある場合にだけ使ってください。</p>
+</section>
+
+<section id="example">
+<h2>サンプル一式を動かす</h2>
+<p>nginxの背後で小さなWebアプリが動き、その奥にPostgreSQLとRedisがある構成です。監視も含まれているので、前の手順を行わなくても起動できます。</p>
+<div class="code"><pre>cd examples/full-stack
+docker compose up -d
+curl http://127.0.0.1:8080/        # nginxが配信する静的ページ
+curl http://127.0.0.1:8080/app/    # 背後のサンプルWebアプリ</pre></div>
+<p>検知を試すには、nginxでシェルを開こうとしてみてください。コマンドは失敗し、ログに重要度<code>high</code>の<code>detection.container_exec</code>が残ります。</p>
+<div class="code"><pre>docker compose exec nginx sh
+docker compose logs sentinel | grep detection</pre></div>
+<p>止めるときは、リポジトリの最上位に戻って<code>make example-down</code>を実行します。データとパスワードも消す場合は<code>make example-clean</code>を使います。</p>
+</section>
+
+<section id="services">
+<h2>nginx・PostgreSQL・Redisを追加する</h2>
+<p>リポジトリの最上位にある<code>compose.yaml</code>を開き、使いたいサービスのブロックと、必要な項目のコメントを外します。</p>
+<table><thead><tr><th>サービス</th><th>コメントを外す項目</th></tr></thead><tbody>
+<tr><td>nginx</td><td><code>nginx</code>、ネットワーク<code>frontend</code></td></tr>
+<tr><td>サンプルWebアプリ</td><td><code>web</code>、ネットワーク<code>frontend</code>と<code>backend</code></td></tr>
+<tr><td>PostgreSQL 17</td><td><code>db</code>、<code>db-init</code>、<code>secrets-init</code>、ネットワーク<code>backend</code>、ボリューム<code>db-data</code>・<code>db-secrets</code>・<code>redis-secrets</code></td></tr>
+<tr><td>Redis 8</td><td><code>redis</code>、<code>secrets-init</code>、ネットワーク<code>backend</code>、ボリューム<code>redis-data</code>・<code>redis-secrets</code>・<code>db-secrets</code></td></tr>
+</tbody></table>
+<p>もう一度<code>docker compose up -d</code>を実行します。PostgreSQLとRedisのパスワードは初回の起動時に自動で作られ、ボリュームに保存されます。静的ファイルは<code>services/nginx/static/</code>に置きます。<code>/app/</code>へのアクセスは、nginxがWebアプリへ渡します。</p>
+</section>
+
+<section id="own-app">
+<h2>自作アプリを堅牢にする</h2>
+<ol>
+<li>ベースを選びます。プログラムに対して<code>ldd</code>を実行し、「not a dynamic executable」と表示されたら<code>base-static</code>（約1.5 MB）、それ以外は<code>base-glibc</code>（約24 MB）を使います。</li>
+<li><code>templates/static-app/</code>または<code>templates/dynamic-app/</code>を<code>services/&lt;名前&gt;/</code>へコピーし、Dockerfileと<code>policy.yaml</code>の<code>TODO</code>をすべて埋めます。</li>
+<li><code>compose.yaml</code>にサービスを追加します。</li>
+</ol>
+<div class="code"><pre>  myservice:
+    &lt;&lt;: [*hardening, *tmp]
+    image: ${REGISTRY:-hardbase}/myservice:${TAG:-dev}
+    build:
+      context: ./services/myservice
+      additional_contexts:
+        &lt;&lt;: *contexts
+        base: service:base-glibc      # または service:base-static
+    networks: [backend]</pre></div>
+<ol start="4">
+<li>アプリが書き込むパスを<code>tmpfs</code>またはボリュームとして宣言し、<code>writable</code>にも書きます。それ以外は読み取り専用になります。</li>
+<li><code>docker compose up -d --build</code>を実行し、続けて<code>make policy-check</code>と<code>make status</code>で確認します。</li>
+</ol>
+<p>イメージにシェル、パッケージマネージャ、setuidファイル、ポリシーにない実行ファイルのいずれかがあると、ビルドが失敗し、該当するファイル名が表示されます。シェルが必要な起動スクリプトは、このイメージでは動きません。設定ファイルとコマンドの引数に置き換えるか、<code>db-init</code>のように別のコンテナで一度だけ実行してください。</p>
+</section>
+
+<section id="policy">
+<h2>ポリシーを書く</h2>
+<p>各サービスのDockerfileの隣に<code>policy.yaml</code>を置きます。全項目を使った例です。</p>
+<div class="code"><pre>image: nginx                 # イメージ名の最後の部分
+executables:                 # イメージに含まれるすべての実行ファイル
+  - /usr/sbin/nginx
+writable:                    # 書き込むtmpfsとボリューム
+  - /tmp
+network:
+  listen: [8080/tcp]         # 接続を受け付けるポート
+  connect:                   # ほかのコンテナとプライベートアドレス
+    - service: web
+      ports: [8080/tcp]
+  egress:                    # インターネット。[] なら接続しない
+    - host: api.example.com
+      ports: [443/tcp]
+on_violation:                # 省略可。以下は既定値
+  exec:    { action: block, notify: true }
+  file:    { action: block, notify: true }
+  network: { action: block, notify: true }</pre></div>
+<ul>
+<li><code>connect</code>はプライベートアドレスのポートを、<code>egress</code>は外部のアドレスを許可します。どちらも<code>host</code>または<code>cidr</code>と、<code>ports</code>で指定します。</li>
+<li>大規模なCDNの背後にあるサービスには、<code>cidr</code>か、<code>ports</code>だけを指定してください。ホスト名は30秒ごとに名前解決します。ワイルドカードの名前は遮断に使えません。</li>
+<li>受けた通信への応答と、Docker内蔵のDNS（127.0.0.11）は常に許可されます。書く必要はありません。</li>
+</ul>
+<p>変更したら、検証してから読み込みます。enforcerには30秒以内に反映されます。</p>
+<div class="code"><pre>make policy-check
+make policy</pre></div>
+<p>詳しくは、<a href="https://github.com/sixbyte/HardBase/blob/main/policies/README.md">書式の全項目（英語）</a>と、Webサーバ、リバースプロキシ、DNSクライアント、DNSサーバの<a href="https://github.com/sixbyte/HardBase/tree/main/policies/examples">サンプル</a>を参照してください。</p>
+</section>
+
+<section id="blocking">
+<h2>遮断を有効にする</h2>
+<p><code>ENFORCE</code>を設定するまでは、イメージとコンテナ設定で守り、監視だけを行います。設定すると、ポリシーで許可していない動作を、実行される前にカーネルが拒否します。</p>
+<table><thead><tr><th><code>.env</code>の<code>ENFORCE</code></th><th>動作</th><th>導入</th></tr></thead><tbody>
+<tr><td><code>off</code>（既定）</td><td>監視のみ</td><td><code>docker compose up -d</code></td></tr>
+<tr><td><code>container</code></td><td>コンテナとして動き、遮断する</td><td><code>docker compose up -d</code></td></tr>
+<tr><td><code>host</code></td><td>systemdのサービスとして動き、遮断する</td><td><code>docker compose up -d</code>のあと<code>sudo make enforcer-install</code></td></tr>
+</tbody></table>
+<div class="code"><pre>echo ENFORCE=container &gt;&gt; .env
+docker compose up -d
+make status</pre></div>
+<p><code>make status</code>で、このカーネルで各検査が機能しているか、どのポリシーが有効かを確認できます。</p>
+<h3>containerとhostのどちらを選ぶか</h3>
+<p>まずは、サーバへのインストールが要らない<code>container</code>をお勧めします。<code>host</code>は、Dockerの再起動中も遮断を続け、<code>docker</code>コマンドでは止められません。その代わり、サーバごとにrootでインストールし、イメージを更新するたびに<code>sudo make enforcer-install</code>を実行する必要があります。やめるときは、<code>sudo make enforcer-uninstall</code>を実行し、<code>ENFORCE</code>を変えて<code>docker compose up -d</code>を実行します。</p>
+<h3>新しいサービスを止めずに導入する</h3>
+<ol>
+<li><code>on_violation</code>の3種類すべてを<code>action: allow</code>にします。動作はそのままで、ポリシー外の動作がログに残ります。</li>
+<li>バックアップや定期処理も含めて、普段どおりに動かします。</li>
+<li><code>detection.policy_violation</code>のイベントを確認し、正当な動作をポリシーに追加します。</li>
+<li><code>action: allow</code>の設定を消し、<code>make policy</code>を実行します。</li>
+</ol>
+<div class="note"><p>enforcerが持つDockerソケットは、サーバのroot権限に相当します。そのため、enforcerは接続を一切受け付けません。外部と通信するsentinelは、Dockerにアクセスできません。</p></div>
+</section>
+
+<section id="logs">
+<h2>syslogやSIEMへログを送る</h2>
+<p>すべてのイベントは、1行ずつのJSONとして<code>docker compose logs sentinel</code>に出力されます。ほかの場所にも送るには、送信先を<code>.env</code>に書いて<code>docker compose up -d</code>を実行します。</p>
+<div class="code"><pre>SYSLOG_ADDR=tls://siem.example.com:6514
+WEBHOOK_URL=https://siem.example.com/ingest
+WEBHOOK_AUTH=Bearer xxx
+MIN_SEVERITY=low</pre></div>
+<table><thead><tr><th>設定</th><th>値</th></tr></thead><tbody>
+<tr><td><code>SYSLOG_ADDR</code></td><td><code>udp://</code>、<code>tcp://</code>、<code>tls://</code>に続けてホストとポート（RFC 5424）</td></tr>
+<tr><td><code>WEBHOOK_URL</code>、<code>WEBHOOK_AUTH</code></td><td>HTTPの送信先と、<code>Authorization</code>ヘッダーの内容</td></tr>
+<tr><td><code>WEBHOOK_FORMAT</code></td><td><code>raw</code>（既定）または<code>splunk-hec</code></td></tr>
+<tr><td><code>MIN_SEVERITY</code></td><td><code>info</code>（既定）、<code>low</code>、<code>medium</code>、<code>high</code>、<code>critical</code></td></tr>
+<tr><td><code>HEARTBEAT_INTERVAL</code></td><td>sentinelが稼働中であることを知らせる間隔。既定は<code>1h</code></td></tr>
+</tbody></table>
+<p>実際の送信先へテスト用のイベントを送るには、次を実行します。</p>
+<div class="code"><pre>docker compose run --rm --no-deps sentinel test-event</pre></div>
+<h3>アラートを設定したいイベント</h3>
+<table><thead><tr><th>イベント</th><th>意味</th></tr></thead><tbody>
+<tr><td><code>detection.container_exec</code></td><td>コンテナに対して<code>docker exec</code>が実行された</td></tr>
+<tr><td><code>detection.hardening_violation</code></td><td>HardBaseのイメージが、rootや書き込み可能なファイルシステムなど、弱い設定で起動した</td></tr>
+<tr><td><code>detection.policy_violation</code></td><td>サービスがポリシー外の動作をした。遮断したかどうかは<code>action</code>で分かる</td></tr>
+<tr><td><code>agent.enforcer_silent</code></td><td>enforcerからの報告が90秒間なく、コンテナが監視されていない</td></tr>
+<tr><td><code>agent.enforcer_degraded</code>、<code>agent.enforcer_failed</code></td><td>カーネルの検査の一部、またはすべてが、このサーバで機能していない</td></tr>
+</tbody></table>
+<p>同じ違反の通知は、コンテナごとに1分に1回です。残りは件数で知らせます。</p>
+</section>
+
+<section id="falco">
+<h2>Falcoで検知を加える</h2>
+<p>Falcoは、システムコールを監視する別のオープンソースツールです。検知ルールは、HardBaseがポリシーから生成します。遮断せずに、ポリシー外の動作を検知したい場合に使います。遮断にFalcoは不要です。</p>
+<div class="code"><pre>docker compose --profile falco up -d</pre></div>
+<p>Falcoには特権コンテナが必要です。サーバ本体のプログラムのうち、インターネットへ接続してよいものを<code>policies/host.yaml</code>に書いておくと、それ以外の接続も通知します。ルールが読み込まれることは確認済みですが、実際の通信での発報はまだ確認していません。先にご自身のサーバで試してください。</p>
+</section>
+
+<section id="status">
+<h2>状態を確認する</h2>
+<div class="code"><pre>make status                                              # 全コンテナ
+docker compose exec sentinel /app/sentinel status nginx  # 1つのサービス
+make status ARGS=--json                                  # スクリプト用</pre></div>
+<p>コンテナごとに、設定、実行できるプログラム、書き込めるパス、到達できるネットワーク、通知される内容を表示します。<code>[WARN]</code>の行は、ポリシーと動作中のコンテナの食い違いを示します。</p>
+</section>
+
+<section id="production">
+<h2>本番環境で使う</h2>
+<p>本番サーバではイメージをビルドしません。一度だけビルドしてレジストリに公開し、バージョンを固定して使います。</p>
+<div class="note"><p>2026年12月25日の時点では、GitHubのレジストリにある公式のHardBaseイメージは、サインインせずに取得できませんでした。取得できるようになるまでは、リポジトリをフォークし、ご自身のレジストリに公開してください。フォークの<code>main</code>で<code>images</code>ワークフローを実行すると、ビルド、検査、署名まで行います。レジストリのパスには、以前のプロジェクト名<code>secureos</code>が残っています。</p></div>
+<ol><li><code>.env</code>に、レジストリと固定するバージョンを書きます。</li></ol>
+<div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/secureos
+TAG=&lt;git sha&gt;</pre></div>
+<ol start="2"><li>イメージがどこでビルドされたかを確かめるには、署名を検証します。</li></ol>
+<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/secureos/nginx:&lt;git sha&gt; \
+  --certificate-identity-regexp 'https://github.com/&lt;owner&gt;/&lt;repo&gt;/.github/workflows/images.yml@.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com</pre></div>
+<ol start="3"><li>ビルドせずに起動し、結果を確認します。</li></ol>
+<div class="code"><pre>docker compose pull
+docker compose up -d --no-build
+make status</pre></div>
+</section>
+
+<section id="updates">
+<h2>最新の状態に保つ</h2>
+<p>HardBaseは、nginx・PostgreSQL・Redisを公式イメージから取り込み、ビルドのたびにDebianの最新の修正を適用します。手元のビルドを更新するには、次を実行します。</p>
+<div class="code"><pre>docker compose build --pull --no-cache &amp;&amp; docker compose up -d</pre></div>
+<ul>
+<li>nginxは安定版に追従します。PostgreSQLは17、Redisは8のまま更新します。メジャーバージョンの変更には、データの移行が必要になる場合があるためです。</li>
+<li>公開イメージは、CIが毎週ビルドし直し、毎日スキャンします。使うには、<code>TAG</code>を新しいバージョンに変更します。</li>
+<li>スキャンの対象は、Debianパッケージ、Goのプログラム、nginx、PostgreSQL、Redisです。Redisのjemallocのように、ほかのプログラムに組み込まれたライブラリは対象外です。</li>
+<li><code>ENFORCE=host</code>の場合は、更新のたびに<code>sudo make enforcer-install</code>を実行します。</li>
+</ul>
+</section>
+
+<section id="problems">
+<h2>よくある問題と対処</h2>
+<table><thead><tr><th>表示</th><th>対処</th></tr></thead><tbody>
+<tr><td><code>HARDEN-CHECK FAIL: unexpected executables: /x</code></td><td><code>/x</code>をイメージから除きます。サービスに必要なら<code>executables</code>に追加します。</td></tr>
+<tr><td><code>HARDEN-CHECK FAIL: forbidden binary</code></td><td>シェルなどの道具が、ディレクトリごとのコピーで紛れ込んでいます。必要なファイルだけをコピーします。</td></tr>
+<tr><td><code>exec /app/x: no such file or directory</code></td><td>プログラムに共有ライブラリが必要です。<code>base-glibc</code>を使います。</td></tr>
+<tr><td><code>Read-only file system</code></td><td>そのパスを<code>tmpfs</code>またはボリュームにし、<code>writable</code>にも追加します。</td></tr>
+<tr><td>遮断を有効にしたあとの<code>Operation not permitted</code></td><td><code>detection.policy_violation</code>のイベントを探します。正当な動作ならポリシーに追加し、<code>make policy</code>を実行します。</td></tr>
+<tr><td><code>policy</code>サービスが1で終了する</td><td><code>policy.yaml</code>に誤りがあります。<code>docker compose logs policy</code>にファイル名と項目が表示されます。</td></tr>
+<tr><td><code>agent.enforcer_silent</code></td><td><code>docker compose logs enforcer</code>を確認します。<code>ENFORCE=host</code>の場合は<code>systemctl status hardbase-enforcer</code>を使います。</td></tr>
+<tr><td>Falcoの<code>unable to configure the libpman state</code></td><td>この環境ではeBPFを使えません。通常のLinuxサーバで実行してください。</td></tr>
+</tbody></table>
+</section>
+
+<section id="limits">
+<h2>制限と未検証の環境</h2>
+<h3>HardBaseにできないこと</h3>
+<ul>
+<li>バッファオーバーフローなど、バグの悪用そのものは防げません。侵入の瞬間も検知しません。</li>
+<li>許可された動作の悪用や、DNSの問い合わせに隠したデータは検知しません。</li>
+<li>カーネルの検査は、enforcerがコンテナの起動イベントを受け取ってから始まります。それまでの短い間は、イメージとコンテナ設定だけで守ります。</li>
+<li>enforcerを停止すると、遮断も終わります。停止したことは通知されます。異常終了した場合は、すでに動いているコンテナの保護が続きます。</li>
+<li>カーネルが検査を受け付けない場合は、その旨を通知し、遮断せずに監視を続けます。</li>
+</ul>
+<h3>2026年12月25日時点で未検証のもの</h3>
+<ul>
+<li>arm64、SELinuxを使うRHEL、IPv6の宛先での遮断</li>
+<li>Falcoと遮断の同時利用</li>
+<li><code>ENFORCE=host</code>でのサーバの再起動</li>
+<li>実際の通信に対するFalcoの発報</li>
+</ul>
+<p>Kubernetesにはまだ対応していません。遮断は、amd64環境のCIで、コンテナとホストのサービスの両方をテストしています。お使いのサーバでは、<code>make test-enforce</code>で同じテストを実行できます。</p>
+</section>
+</main>
+</div></div>
+<footer class="foot"><div><p>HardBaseは、Apache License 2.0で公開しているオープンソースです。イメージに含まれるソフトウェアには、それぞれのライセンスが適用されます。</p><a href="index.html">トップページ</a><a href="https://github.com/sixbyte/HardBase">ソースコード</a><a href="../manual.html" lang="en">English</a></div></footer>
+<script src="../assets/site.js"></script>
+</body>
+</html>
