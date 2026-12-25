@@ -462,9 +462,27 @@ Example (abridged):
 
 `status` only reads. Running it with `docker compose exec` is recorded as an `audit.status_viewed` event (info) instead of an exec detection, so viewing the status is still visible in your SIEM. Third-party images such as docker-socket-proxy are listed with basic checks; its `root` user and Docker socket are expected and shown as `WARN`.
 
+## Staying up to date
+
+The repository holds no nginx, Redis or PostgreSQL binaries. Every build takes them from the official image and then applies the latest Debian fixes, so rebuilding is all it takes to update:
+
+| | Follows | On a new major version |
+| --- | --- | --- |
+| nginx | the current stable release (`nginx:stable-trixie`) | switches automatically |
+| Redis | the latest 8.x (`redis:8-trixie`) | stays; update PR from Renovate |
+| PostgreSQL | the latest 17.x (`postgres:17-trixie`) | stays; the data must be migrated |
+
+CI rebuilds and publishes every week. To update a local build, bypass the cache:
+
+```sh
+docker compose build --pull --no-cache && docker compose up -d
+```
+
+Running containers keep the old version until they are replaced. The daily scan stays necessary: it reports vulnerabilities found after a build, and those that a rebuild does not fix. Because the same source can produce different versions over time, pin the published image by git SHA in production.
+
 ## Builds without access to deb.debian.org
 
-The OS images run `apt-get upgrade` on every build to pick up security fixes. Where apt is unreachable, skip it and use a builder image that already contains the needed packages:
+The OS and service images run `apt-get upgrade` on every build to pick up security fixes. Where apt is unreachable, skip it and use a builder image that already contains the needed packages:
 
 ```sh
 APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d

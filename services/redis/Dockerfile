@@ -4,6 +4,11 @@
 ARG REDIS_IMAGE=redis:8-trixie
 
 FROM ${REDIS_IMAGE} AS build
+# Take the latest Debian (and upstream apt) fixes on every build, even when the official image lags behind.
+# APT_UPGRADE=0: for builds without apt access; uses the packages already in the official image.
+ARG APT_UPGRADE=1
+RUN if [ "$APT_UPGRADE" = "1" ]; then \
+      apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*; fi
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
 COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
 RUN collect.sh /rootfs /usr/local/bin/redis-server \
