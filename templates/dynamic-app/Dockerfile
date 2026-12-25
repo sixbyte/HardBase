@@ -17,7 +17,8 @@ COPY --from=tools collect.sh /usr/local/bin/collect.sh
 # TODO: apt-get install -y --no-install-recommends <packages>, if needed
 # TODO: list executables plus config / data files (their .so dependencies are copied automatically)
 RUN collect.sh /rootfs /usr/sbin/TODO-server /etc/TODO
-# TODO: software that is not a Debian package: record it for the vulnerability scan (see services/redis)
+# TODO: software that is not a Debian package: record it for the vulnerability scan and copy its
+# license with collect-licenses.sh (see services/redis)
 # TODO: create directories that must be writable and give them to the runtime user
 RUN mkdir -p /rootfs/data && chown 65532:65532 /rootfs/data
 # COPY app.conf /rootfs/etc/TODO/app.conf

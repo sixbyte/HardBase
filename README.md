@@ -51,7 +51,7 @@ those tools and watches for the attempt.**
 
 | | Official `nginx:1.29` | `hardbase/nginx` |
 | --- | --- | --- |
-| Image size | ~240 MB | **~42 MB** |
+| Image size | ~240 MB | **~29 MB** |
 | Executable files | 450 | **1** (`/usr/sbin/nginx`) |
 | setuid / setgid files | 11 | **0** |
 | Shell / package manager | yes | **none** |
@@ -197,10 +197,10 @@ Open `compose.yaml` and uncomment the block of each service you want. Each block
 
 | Service | Uncomment | Image size |
 | --- | --- | --- |
-| nginx | `nginx`, network `frontend` | ~42 MB |
-| Sample web app | `web`, networks `frontend` and `backend` | ~23 MB |
-| PostgreSQL 17 | `db`, `db-init`, `secrets-init`, network `backend`, volumes `db-data`, `db-secrets`, `redis-secrets` | ~113 MB (official image: ~670 MB) |
-| Redis 8 | `redis`, `secrets-init`, network `backend`, volumes `redis-data`, `redis-secrets`, `db-secrets` | ~63 MB |
+| nginx | `nginx`, network `frontend` | ~29 MB |
+| Sample web app | `web`, networks `frontend` and `backend` | ~24 MB |
+| PostgreSQL 17 | `db`, `db-init`, `secrets-init`, network `backend`, volumes `db-data`, `db-secrets`, `redis-secrets` | ~115 MB (official image: ~670 MB) |
+| Redis 8 | `redis`, `secrets-init`, network `backend`, volumes `redis-data`, `redis-secrets`, `db-secrets` | ~65 MB |
 
 Then run `docker compose up -d` again. Passwords for PostgreSQL and Redis are generated on first start and stored in per-service volumes. The distroless database image has no shell, so `initdb` runs once in a short-lived `db-init` container based on the official image. Only the hardened image keeps running.
 
@@ -212,7 +212,7 @@ Both images are built from Debian trixie packages copied into `scratch`. They co
 
 | | `base-static` | `base-glibc` |
 | --- | --- | --- |
-| Size | ~1 MB | ~23 MB |
+| Size | ~1.5 MB | ~24 MB |
 | Contents | CA certificates, time zones (UTC, Asia), `/etc/passwd`, `/etc/group`, `/tmp` | everything in `base-static`, plus glibc, libgcc, libstdc++, OpenSSL 3, zlib and the C.UTF-8 locale |
 | For | Statically linked binaries: Go (`CGO_ENABLED=0`, or static-pie as in `sample-web`), Rust (musl), static C | Dynamically linked software: nginx, PostgreSQL, Redis, most apt packages, C/C++, Rust (glibc), Python/Node runtimes you copy in |
 | Attack surface | Only your binary | Your binary plus the shared libraries above |
@@ -566,4 +566,4 @@ The code in this repository is licensed under the [Apache License 2.0](LICENSE),
 | `os/sentinel/bpf/enforce.bpf.c` and `os/sentinel/src/enforce.o` compiled from it | GPL-2.0 or MIT, at your choice. The kernel only lets GPL-compatible programs use some of the functions the enforcer needs |
 | `os/sentinel/src/vendor/` | Third-party Go libraries, each under the license in its own directory |
 
-**The built images contain other software that this license does not cover.** nginx, Redis, PostgreSQL and the Debian packages keep their own licenses. Check them before you redistribute an image or offer it as a service; Redis 8, for example, is available under RSALv2, SSPLv1 or AGPLv3 ([Redis licenses](https://redis.io/legal/licenses/)).
+**The built images contain other software that this license does not cover.** nginx, Redis, PostgreSQL and the Debian packages keep their own licenses. Every image carries their texts in `/usr/share/doc/<package>/copyright` and `/usr/share/licenses/`; the build fails if one is missing for a recorded package or component. Check them before you redistribute an image or offer it as a service; Redis 8, for example, is available under RSALv2, SSPLv1 or AGPLv3 ([Redis licenses](https://redis.io/legal/licenses/)).

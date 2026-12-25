@@ -25,7 +25,21 @@ O
 # Vulnerability scanners need the Debian release and the package records to match advisories
 cp /etc/debian_version "$R/etc/debian_version"
 mkdir -p "$R/var/lib/dpkg/status.d"
-for p in ca-certificates tzdata; do dpkg-query -s "$p" > "$R/var/lib/dpkg/status.d/$p"; done
+for p in ca-certificates tzdata; do
+  dpkg-query -s "$p" > "$R/var/lib/dpkg/status.d/$p"
+  mkdir -p "$R/usr/share/doc/$p"
+  cp -L "/usr/share/doc/$p/copyright" "$R/usr/share/doc/$p/copyright"
+done
+# License texts that the copyright files of the Debian packages refer to
+mkdir -p "$R/usr/share/licenses"
+cp -a /usr/share/common-licenses "$R/usr/share/common-licenses"
+cat > "$R/usr/share/licenses/README" <<'L'
+Licenses of the software in this image:
+  /usr/share/doc/<package>/copyright   Debian packages (full texts: /usr/share/common-licenses)
+  /usr/share/licenses/<name>/          other software
+Source code of the Debian packages: https://snapshot.debian.org, by the names and versions in
+/var/lib/dpkg/status.d. HardBase itself: https://github.com/sixbyte/HardBase
+L
 chown 65532:65532 "$R/home/nonroot"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/ca-certificates.crt"
 cp -a /usr/share/zoneinfo/UTC /usr/share/zoneinfo/Etc "$R/usr/share/zoneinfo/" 2>/dev/null || true

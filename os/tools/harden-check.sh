@@ -54,6 +54,20 @@ fi
 if grep -qE '^[^:]+:[^x*!:]' "$T/etc/passwd" 2>/dev/null; then err "password hash in /etc/passwd"; fi
 [ ! -e "$T/etc/shadow" ] || err "/etc/shadow exists"
 
+# 6. Every recorded package and component comes with its license text
+set +f  # --policy turned globbing off
+for f in "$T"/var/lib/dpkg/status.d/*; do
+  [ -e "$f" ] || continue
+  [ -s "$T/usr/share/doc/${f##*/}/copyright" ] || err "no license text for package ${f##*/}"
+done
+for f in "$T"/usr/share/sbom/*.cdx.json; do
+  [ -e "$f" ] || continue
+  name=$(basename "$f" .cdx.json)
+  # Upstream Debian packages (nginx, postgresql-17) have a copyright file, other software uses collect-licenses.sh
+  find "$T/usr/share/licenses/$name" "$T/usr/share/doc/$name" "$T/usr/share/doc/$name"-[0-9]* -type f 2>/dev/null \
+    | grep -q . || err "no license text for $name (see collect-licenses.sh)"
+done
+
 [ "$fail" -eq 0 ] || exit 1
 echo "hardbase-harden-check: passed"
-echo "checks: no-shell no-pkgmgr no-setuid no-world-writable executables-allowlisted"
+echo "checks: no-shell no-pkgmgr no-setuid no-world-writable executables-allowlisted licenses"

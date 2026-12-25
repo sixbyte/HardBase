@@ -11,7 +11,11 @@ RUN if [ "$APT_UPGRADE" = "1" ]; then \
       apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*; fi
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
 COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
+COPY --from=tools collect-licenses.sh /usr/local/bin/collect-licenses.sh
+# The official image has no license files, so they come from the Redis source (see licenses/README.md)
+COPY licenses/ /licenses/
 RUN collect.sh /rootfs /usr/local/bin/redis-server \
+ && collect-licenses.sh /rootfs redis /licenses /licenses/REDISCONTRIBUTIONS.txt \
  && record-component.sh /rootfs redis "$(redis-server --version)" \
  && mkdir -p /rootfs/data /rootfs/etc/redis \
  && chown 999:999 /rootfs/data && chmod 700 /rootfs/data \

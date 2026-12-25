@@ -12,6 +12,11 @@ COPY src/ .
 # TODO: build and put the output under /rootfs at its runtime path
 RUN CGO_ENABLED=1 go build -trimpath -buildmode=pie -tags netgo,osusergo \
       -ldflags='-s -w -linkmode=external -extldflags=-static-pie' -o /rootfs/app/server .
+COPY --from=tools collect-licenses.sh /usr/local/bin/collect-licenses.sh
+# Licenses of what the static binary contains: Go and glibc.
+# TODO: add your dependencies, e.g. after `go mod vendor`: collect-licenses.sh /rootfs go-modules /src/vendor
+RUN collect-licenses.sh /rootfs go /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/local/go/src/vendor \
+ && collect-licenses.sh /rootfs glibc /usr/share/doc/libc6-dev/copyright /usr/share/doc/libgcc-*-dev/copyright
 
 # 2) runtime: minimal OS + build output only
 FROM base AS runtime

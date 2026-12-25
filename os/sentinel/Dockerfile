@@ -11,6 +11,11 @@ ENV CGO_ENABLED=1 GOFLAGS=-trimpath
 ARG LDFLAGS="-s -w -buildid= -linkmode=external -extldflags=-static-pie"
 RUN go vet ./... \
  && go build -buildmode=pie -tags netgo,osusergo -ldflags="${LDFLAGS}" -o /rootfs/app/sentinel .
+COPY --from=tools collect-licenses.sh /usr/local/bin/collect-licenses.sh
+# Licenses of what the static binary contains: Go, glibc and the vendored modules
+RUN collect-licenses.sh /rootfs go /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/local/go/src/vendor \
+ && collect-licenses.sh /rootfs glibc /usr/share/doc/libc6-dev/copyright /usr/share/doc/libgcc-*-dev/copyright \
+ && collect-licenses.sh /rootfs go-modules /src/vendor
 # Mount point for the compiled policies (a new named volume inherits this owner)
 RUN mkdir -p /rootfs/etc/hardbase/policies && chown 65532:65532 /rootfs/etc/hardbase/policies
 

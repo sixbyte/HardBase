@@ -40,12 +40,16 @@ done < "$list" | sort -u | while read -r lib; do
   copy_path "$lib"
 done
 
-# Record the Debian package that owns each copied file, so that vulnerability scanners see it.
+# Record the Debian package (and its license) that owns each copied file, so that vulnerability scanners see it.
 # This replaces the entry of the base image where a newer or older copy of a library overwrites it.
 mkdir -p "$R/var/lib/dpkg/status.d"
 sort -u "$copied" | while read -r f; do
   # dpkg may know the file under its path from before the usrmerge (/lib/... instead of /usr/lib/...)
   dpkg-query -S "$f" 2>/dev/null || dpkg-query -S "${f#/usr}" 2>/dev/null || true
 done | sed -n 's/^\([^ ]*\): .*/\1/p' | sort -u | while read -r pkg; do
-  dpkg-query -s "$pkg" > "$R/var/lib/dpkg/status.d/${pkg%%:*}"
+  name="${pkg%%:*}"
+  dpkg-query -s "$pkg" > "$R/var/lib/dpkg/status.d/$name"
+  # Its license must accompany the copied files (-L: the directory can be a link to another package's)
+  mkdir -p "$R/usr/share/doc/$name"
+  cp -L "/usr/share/doc/$name/copyright" "$R/usr/share/doc/$name/copyright"
 done
