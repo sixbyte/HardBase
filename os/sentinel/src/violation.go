@@ -266,6 +266,25 @@ func buildPlan(p *Policy, root string, resolve func(string) []netip.Addr) *plan 
 	return pl
 }
 
+// allowDNS opens the cluster's DNS server. On Docker the DNS server is a loopback address, which is never checked.
+func (pl *plan) allowDNS(a netip.Addr) {
+	pfx := mapped(netip.PrefixFrom(a, a.BitLen()))
+	for _, r := range []destRule{{protoUDP, 53, pfx}, {protoTCP, 53, pfx}, {protoAnyPort, 0, pfx}} {
+		pl.Dests[r] = true
+	}
+}
+
+func nameservers(resolvConf string) (out []netip.Addr) {
+	for _, l := range strings.Split(resolvConf, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "nameserver" {
+			if a, err := netip.ParseAddr(f[1]); err == nil {
+				out = append(out, a.Unmap())
+			}
+		}
+	}
+	return out
+}
+
 func protoNum(s string) uint8 {
 	if s == "udp" {
 		return protoUDP

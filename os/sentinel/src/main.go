@@ -4,7 +4,7 @@
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
 //	sentinel status       print the security status of every running container (--json, or service names)
-//	sentinel enforce      watch Docker, and block what leaves a service's policy (-mode observe | container | host)
+//	sentinel enforce      watch Docker (or -platform kubernetes), and report or block what leaves a service's policy (-mode observe | report | container | host)
 //	sentinel policy       check service policies (policy.yaml), or turn them into Falco rules or Kubernetes NetworkPolicies
 //	sentinel healthcheck  health check (for images without a shell)
 package main
@@ -131,9 +131,16 @@ func testEvent() error {
 	return nil
 }
 
+// selfURL is where this container answers. SENTINEL_LISTEN is ":port", or "127.0.0.1:port" to
+// accept connections of the same pod only.
+func selfURL() string {
+	a := envOr("SENTINEL_LISTEN", ":2801")
+	return "http://127.0.0.1" + a[strings.LastIndex(a, ":"):]
+}
+
 func healthcheck() error {
 	c := http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1" + envOr("SENTINEL_LISTEN", ":2801") + "/healthz")
+	resp, err := c.Get(selfURL() + "/healthz")
 	if err != nil {
 		return err
 	}

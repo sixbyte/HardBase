@@ -1,0 +1,8 @@
+# The enforcer needs the node's process list and kernel, which only `privileged` allows. Keep other
+# workloads out of this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hardbase-system
+  labels:
+    pod-security.kubernetes.io/enforce: privileged

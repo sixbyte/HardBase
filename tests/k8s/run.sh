@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Kubernetes test: deploys k8s/overlays/local to a new kind cluster and checks that the services
-# work, that traffic outside policy.yaml is refused, and that weaker pods are refused.
+# work, that traffic outside policy.yaml is refused, that weaker pods are refused, and that the
+# monitoring (k8s/overlays/monitoring-local) reports what happens to syslog and the webhook.
+# The kernel checks need cgroup v2 and a kernel that lets eBPF programs load. Without them that part
+# is skipped, except in CI, where it fails.
 #   make test-k8s      needs docker, kind, kubectl and the images (`make build example-build`)
 #   KIND_IMAGE=kindest/node:v1.35.8   another Kubernetes version
 #   KIND_CONFIG=file                  settings your machine needs
@@ -16,6 +19,7 @@ cleanup() {
   if [ "$rc" != 0 ]; then
     kubectl get pods -A -o wide || true
     kubectl -n hardbase get events --sort-by=.lastTimestamp | tail -30 || true
+    kubectl -n hardbase-system logs daemonset/hardbase-monitor --all-containers --prefix --tail=30 | cut -c1-500 || true
     for a in nginx web db redis; do kubectl -n hardbase logs -l "app.kubernetes.io/name=$a" --all-containers --prefix --tail=20 || true; done
   fi
   if [ -n "${KEEP:-}" ]; then echo "cluster kept: export KUBECONFIG=$KUBECONFIG"; else
@@ -28,7 +32,8 @@ kind create cluster --name $cluster --wait "$([ -n "${CNI_MANIFEST:-}" ] && echo
 
 tools=postgres:17-trixie   # initdb, and the test pods: it has bash and psql
 docker image inspect $tools >/dev/null 2>&1 || docker pull -q $tools
-images=$tools; for i in nginx sample-web postgres redis; do images+=" hardbase/$i:dev"; done
+images=$tools; for i in sentinel nginx sample-web postgres redis probe-block probe-quiet; do images+=" hardbase/$i:dev"; done
+for p in block quiet; do docker build -q -t hardbase/probe-$p:dev --build-context base=docker-image://hardbase/base-static:dev tests/enforce >/dev/null; done
 if [ -n "${CNI_MANIFEST:-}" ]; then
   for i in $(sed -n 's/^ *image: *//p' "$CNI_MANIFEST" | tr -d \"\' | sort -u); do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i"; images+=" $i"; done
 fi
@@ -41,7 +46,20 @@ fail=0
 ok()  { printf '  OK    %s\n' "$1"; }
 bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 
-echo "==> Deploy"
+tmp=$(mktemp -d)
+mkdir "$tmp/results"
+echo "==> Deploy the monitoring first, so that it sees the services start"
+cp -r k8s tests/k8s/monitoring "$tmp"
+docker run --rm --network none -v "$PWD":/src:ro hardbase/sentinel:dev policy bundle -root /src \
+  /src/services /src/os/sentinel /src/tests/enforce/policies > "$tmp/monitoring/policies.json"
+kubectl create namespace outside
+kubectl apply -f "$tmp/monitoring/receiver.yaml"
+kubectl -n outside wait --for=condition=Ready pod/log-receiver --timeout=60s
+kubectl apply -k "$tmp/monitoring"
+kubectl -n hardbase-system rollout status daemonset/hardbase-monitor --timeout=90s
+kubectl apply -f "$tmp/monitoring/probes.yaml"   # they wait 8 seconds; looked at below
+
+echo "==> Deploy the services"
 kubectl apply -k k8s/overlays/local
 k8s/create-secrets.sh
 kubectl -n hardbase rollout status statefulset/db statefulset/redis deployment/nginx deployment/web --timeout=120s
@@ -76,7 +94,6 @@ pod t x "readOnlyRootFilesystem: false" false hardbase | refused "writable root 
 pod t x "readOnlyRootFilesystem: true" true hardbase | refused "service account token" "needs automountServiceAccountToken"
 
 echo "==> Network: what policy.yaml allows, and nothing else"
-kubectl create namespace outside >/dev/null
 for n in nginx web db redis; do pod "as-$n" $n "readOnlyRootFilesystem: true" false hardbase; echo ---; done | kubectl apply -f - >/dev/null
 pod other other "readOnlyRootFilesystem: true" false outside | kubectl apply -f - >/dev/null
 kubectl -n hardbase wait --for=jsonpath='{.status.phase}'=Running pod/as-nginx pod/as-web pod/as-db pod/as-redis --timeout=60s >/dev/null
@@ -93,8 +110,7 @@ expect() { # $1=namespace $2=pod $3=name $4=address $5=port $6=open|closed
   local got; got=$(connect "$1" "$2" "$4" "$5")
   if [ "$got" = "$6" ]; then ok "$2 -> $3:$5 $got"; else bad "$2 -> $3:$5 is $got, want $6"; fi
 }
-tmp=$(mktemp -d)
-i=0; check() { i=$((i + 1)); expect "$@" > "$tmp/$(printf %02d $i)" & }
+i=0; check() { i=$((i + 1)); expect "$@" > "$tmp/results/$(printf %02d $i)" & }
 check hardbase as-nginx web "$WEB" 8080 open
 check hardbase as-nginx db "$DB" 5432 closed
 check hardbase as-nginx redis "$REDIS" 6379 closed
@@ -112,8 +128,7 @@ wait
 if [ "$(connect outside other 1.1.1.1 443)" = open ]; then
   for p in nginx web db redis; do check hardbase as-$p internet 1.1.1.1 443 closed; done; wait
 else echo "  SKIP  internet: not reachable from this cluster at all"; fi
-cat "$tmp"/*; ! grep -q FAIL "$tmp"/* || fail=1
-rm -r "$tmp"
+cat "$tmp"/results/*; ! grep -q FAIL "$tmp"/results/* || fail=1
 
 echo "==> The services work"
 answer() { # $1=what $2=expected $3=got
@@ -139,5 +154,66 @@ answer "PostgreSQL" "1" "$(sql 'select n from t')"
 got=$(secret redis-secrets redis-auth.conf | kubectl -n hardbase exec -i as-web -- bash -c "read -r _ P; exec 3<>/dev/tcp/redis/6379; printf 'AUTH %s\r\nGET k\r\nQUIT\r\n' \"\$P\" >&3; timeout 5 cat <&3" | tr -d '\r' | sed -n 3p)
 answer "Redis" "v" "$got"
 
+echo "==> Monitoring"
+monitor() { kubectl -n hardbase-system "$1" daemonset/hardbase-monitor "${@:2}"; }
+kubectl -n outside debug other --image=$tools --container=dbg --profile=restricted -- sleep 1 >/dev/null 2>&1 || true
+shell=$(kubectl -n hardbase exec deployment/web -- /bin/sh -c id 2>&1 || true)
+kubectl -n outside wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-block pod/probe-quiet --timeout=60s >/dev/null
+sleep 4   # the kubelet reports to the API server, the enforcer to sentinel, sentinel to the receiver
+received=$(kubectl -n outside logs log-receiver)
+logged=$(monitor logs -c sentinel)
+has() { # $1=what $2=text to search $3...=strings that one line must contain
+  local what=$1 lines=$2 x; shift 2
+  for x in "$@"; do lines=$(grep -F -- "$x" <<<"$lines" || true); done
+  if [ -n "$lines" ]; then ok "$what"; else bad "$what: not found"; fi
+}
+hasnot() { local what=$1 lines=$2 x; shift 2
+  for x in "$@"; do lines=$(grep -F -- "$x" <<<"$lines" || true); done
+  if [ -z "$lines" ]; then ok "$what"; else bad "$what: $(head -3 <<<"$lines" | cut -c1-600)"; fi
+}
+for via in '[syslog/tcp]' '[webhook]'; do
+  for a in nginx web db redis; do
+    has "start of $a reaches $via" "$received" "$via" '"type":"container.start"' '"namespace":"hardbase"' "\"service\":\"$a\""
+  done
+  has "stop of the database reaches $via" "$received" "$via" '"type":"container.stop"' '"name":"db-0/postgres"'
+  has "weak settings reach $via" "$received" "$via" '"type":"detection.hardening_violation"' '"pod":"weak"' 'rootfs_writable'
+  has "a debug container reaches $via" "$received" "$via" '"type":"detection.debug_container"' '"pod":"other"'
+done
+hasnot "no hardening alert for the services and the monitoring itself" "$logged" '"type":"detection.hardening_violation"' '"namespace":"hardbase'
+hasnot "nothing is wrong with the monitoring" "$(grep -v agent.enforcer_failed <<<"$logged")" '"class":"agent"' '"severity":"high"'
+# shellcheck disable=SC2046
+status=$(monitor exec -c sentinel -- /app/sentinel status $(kubectl -n hardbase get pods -o name | grep -v /as- | cut -d/ -f2))
+if grep -q '^Summary: 6 containers, 0 hardening warnings$' <<<"$status"; then ok "status shows the services without a warning"; else
+  bad "status: $(grep -E 'WARN|^Summary|^===' <<<"$status")"; fi
+as=system:serviceaccount:hardbase-system:hardbase-monitor
+answer "the enforcer may not read secrets" no "$(kubectl auth can-i get secrets -A --as=$as 2>/dev/null || true)"
+answer "the enforcer may not change pods" no "$(kubectl auth can-i delete pods -A --as=$as 2>/dev/null || true)"
+
+echo "==> Violations of policy.yaml are reported, and nothing is blocked"
+state=$(monitor logs -c enforcer | grep -E 'agent.enforcer_(start|degraded|failed)' || true)
+echo "enforcer: $(grep -oE '"(check_[a-z]+|hooks|missing|error)":"[^"]*"' <<<"$state" | tr '\n' ' ')"
+if [ -z "${CI:-}" ] && ! grep -q '"type":"agent.enforcer_start"' <<<"$state"; then
+  echo "  SKIP  the kernel checks do not work on this machine"
+else
+  has "all kernel checks work" "$state" '"type":"agent.enforcer_start"' '"check_exec":"working"' '"check_file":"working"' '"check_network":"working"'
+  out=$(kubectl -n outside logs probe-block)
+  for x in exec-unlisted write-unlisted mkdir-unlisted symlink-unlisted connect-unlisted udp-unlisted listen-unlisted; do
+    if grep -qx "$x=ok" <<<"$out"; then ok "not blocked: $x"; else bad "$x: $(grep "^$x=" <<<"$out")"; fi
+  done
+  for via in '[syslog/tcp]' '[webhook]'; do
+    has "program outside the policy reaches $via" "$received" "$via" '"rule":"policy-exec"' '"action":"allowed"' '"path":"/app/extra"' '"pod":"probe-block"'
+    has "file outside the policy reaches $via" "$received" "$via" '"rule":"policy-file"' '"action":"allowed"' '"path":"/data/file"' '"pod":"probe-block"'
+    has "connection outside the policy reaches $via" "$received" "$via" '"rule":"policy-network"' '"action":"allowed"' '"destination":"192.0.2.1:443"' '"pod":"probe-block"'
+    has "port outside the policy reaches $via" "$received" "$via" '"rule":"policy-network"' '"action":"allowed"' '"port":"9999"' '"pod":"probe-block"'
+    has "kubectl exec of a shell reaches $via" "$received" "$via" '"rule":"policy-exec"' '"blocked_by":"image"' '"path":"/bin/sh"' '"service":"web"'
+    hasnot "notify: false is not sent to $via" "$received" "$via" policy_violation '"pod":"probe-quiet"'
+  done
+  has "notify: false is in the log" "$logged" policy_violation '"pod":"probe-quiet"'
+  hasnot "no alert for what the policies allow, cluster DNS included" "$(grep -vF '"path":"/bin/sh"' <<<"$logged")" policy_violation '"namespace":"hardbase'
+  hasnot "no alert for what the probe may do" "$logged" policy_violation ':53"' '"protocol":"udp"' '"direction":"internal"'
+fi
+[ -n "$shell" ] || bad "kubectl exec of a shell printed nothing"
+
+rm -r "$tmp"
 [ $fail = 0 ] && echo "Kubernetes test: all passed"
 exit $fail

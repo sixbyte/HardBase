@@ -1,0 +1,216 @@
+[
+  {
+    "image": "sentinel",
+    "description": "HardBase monitoring agent",
+    "executables": [
+      "/app/sentinel"
+    ],
+    "writable": [
+      "/tmp",
+      "/etc/hardbase/policies"
+    ],
+    "network": {
+      "listen": [
+        "2801/tcp",
+        "5514/udp",
+        "5514/tcp",
+        "8088/tcp"
+      ],
+      "connect": [
+        {
+          "ports": [
+            "514/udp",
+            "514/tcp",
+            "601/tcp",
+            "6514/tcp",
+            "443/tcp",
+            "8088/tcp",
+            "5514/udp",
+            "5514/tcp"
+          ],
+          "note": "syslog / SIEM on a private network (SYSLOG_ADDR, WEBHOOK_URL)"
+        }
+      ],
+      "egress": [
+        {
+          "ports": [
+            "514/udp",
+            "514/tcp",
+            "601/tcp",
+            "6514/tcp",
+            "443/tcp"
+          ],
+          "note": "syslog / SIEM on the internet"
+        }
+      ]
+    },
+    "on_violation": {
+      "exec": {
+        "action": "block",
+        "notify": true
+      },
+      "file": {
+        "action": "block",
+        "notify": true
+      },
+      "network": {
+        "action": "allow",
+        "notify": true
+      }
+    },
+    "source": "os/sentinel/policy.yaml"
+  },
+  {
+    "image": "nginx",
+    "description": "Static files on / and a reverse proxy to `web` on /app/",
+    "executables": [
+      "/usr/sbin/nginx"
+    ],
+    "writable": [
+      "/tmp"
+    ],
+    "network": {
+      "listen": [
+        "8080/tcp"
+      ],
+      "connect": [
+        {
+          "service": "web",
+          "ports": [
+            "8080/tcp"
+          ]
+        }
+      ],
+      "egress": []
+    },
+    "on_violation": {
+      "exec": {
+        "action": "block",
+        "notify": true
+      },
+      "file": {
+        "action": "block",
+        "notify": true
+      },
+      "network": {
+        "action": "block",
+        "notify": true
+      }
+    },
+    "source": "services/nginx/policy.yaml"
+  },
+  {
+    "image": "postgres",
+    "description": "PostgreSQL on the internal backend network",
+    "executables": [
+      "/usr/lib/postgresql/*/bin/postgres",
+      "/usr/lib/postgresql/*/bin/pg_isready"
+    ],
+    "writable": [
+      "/tmp",
+      "/var/run/postgresql",
+      "/var/lib/postgresql/data"
+    ],
+    "network": {
+      "listen": [
+        "5432/tcp"
+      ],
+      "connect": [],
+      "egress": []
+    },
+    "on_violation": {
+      "exec": {
+        "action": "block",
+        "notify": true
+      },
+      "file": {
+        "action": "block",
+        "notify": true
+      },
+      "network": {
+        "action": "block",
+        "notify": true
+      }
+    },
+    "source": "services/postgres/policy.yaml"
+  },
+  {
+    "image": "redis",
+    "description": "Redis on the internal backend network",
+    "executables": [
+      "/usr/local/bin/redis-server"
+    ],
+    "writable": [
+      "/tmp",
+      "/data"
+    ],
+    "network": {
+      "listen": [
+        "6379/tcp"
+      ],
+      "connect": [],
+      "egress": []
+    },
+    "on_violation": {
+      "exec": {
+        "action": "block",
+        "notify": true
+      },
+      "file": {
+        "action": "block",
+        "notify": true
+      },
+      "network": {
+        "action": "block",
+        "notify": true
+      }
+    },
+    "source": "services/redis/policy.yaml"
+  },
+  {
+    "image": "sample-web",
+    "description": "Sample Go web app behind nginx",
+    "executables": [
+      "/app/web",
+      "/app/healthcheck"
+    ],
+    "writable": [
+      "/tmp"
+    ],
+    "network": {
+      "listen": [
+        "8080/tcp"
+      ],
+      "connect": [
+        {
+          "service": "db",
+          "ports": [
+            "5432/tcp"
+          ]
+        },
+        {
+          "service": "redis",
+          "ports": [
+            "6379/tcp"
+          ]
+        }
+      ],
+      "egress": []
+    },
+    "on_violation": {
+      "exec": {
+        "action": "block",
+        "notify": true
+      },
+      "file": {
+        "action": "block",
+        "notify": true
+      },
+      "network": {
+        "action": "block",
+        "notify": true
+      }
+    },
+    "source": "services/sample-web/policy.yaml"
+  }
+]

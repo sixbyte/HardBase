@@ -1,0 +1,15 @@
+# Used by tests/k8s/run.sh, which copies it next to k8s/ and adds policies.json with the policies of the probes.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../k8s/overlays/monitoring-local]
+configMapGenerator:
+  - name: policies
+    namespace: hardbase-system
+    behavior: replace
+    files: [policies.json]
+  - name: sentinel-config
+    namespace: hardbase-system
+    behavior: merge
+    literals:
+      - SYSLOG_ADDR=tcp://log-receiver.outside.svc:5514
+      - WEBHOOK_URL=http://log-receiver.outside.svc:8088/ingest

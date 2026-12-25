@@ -38,7 +38,7 @@ type Event struct {
 	Type       string            `json:"type"`  // e.g. container.start, detection.container_exec, agent.heartbeat
 	Severity   Severity          `json:"severity"`
 	SeverityID int               `json:"severity_id"`
-	Source     string            `json:"source"` // docker | falco | sentinel | enforcer
+	Source     string            `json:"source"` // docker | kubernetes | falco | sentinel | enforcer
 	Rule       string            `json:"rule,omitempty"`
 	Message    string            `json:"message"`
 	Container  *ContainerRef     `json:"container,omitempty"`
@@ -57,6 +57,9 @@ type ContainerRef struct {
 	Image   string `json:"image,omitempty"`
 	Service string `json:"service,omitempty"`
 	Project string `json:"project,omitempty"`
+	// Kubernetes only; Service is then the label app.kubernetes.io/name
+	Namespace string `json:"namespace,omitempty"`
+	Pod       string `json:"pod,omitempty"`
 }
 
 type ProcessRef struct {

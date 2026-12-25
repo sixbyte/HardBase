@@ -26,7 +26,8 @@ import (
 )
 
 const (
-	modeObserve   = "observe"   // reports only; needs no kernel privileges
+	modeObserve   = "observe"   // start, stop and settings only; needs no kernel privileges
+	modeReport    = "report"    // also reports what leaves a policy, blocks nothing
 	modeContainer = "container" // blocks, runs as a compose service
 	modeHost      = "host"      // blocks, runs as a systemd service on the host
 
@@ -40,7 +41,8 @@ const (
 type EnforcerState struct {
 	Time       string            `json:"time"`
 	Mode       string            `json:"mode"`
-	Error      string            `json:"error,omitempty"` // Docker cannot be read
+	Platform   string            `json:"platform,omitempty"` // docker | kubernetes
+	Error      string            `json:"error,omitempty"`    // Docker or the Kubernetes API cannot be read
 	Hooks      string            `json:"hooks"`
 	Checks     map[string]string `json:"checks"`
 	Missing    []string          `json:"missing,omitempty"`
@@ -55,7 +57,7 @@ type EnforcerState struct {
 type sentinelLink struct {
 	fixed   string // base URL, "" on the host
 	project string // compose project to look in (host only)
-	dc      *DockerClient
+	dc      containerSource
 	client  *http.Client
 
 	mu        sync.Mutex
@@ -213,10 +215,10 @@ func (e *Enforcer) changed() {
 func (e *Enforcer) snapshot(ctx context.Context) *EnforcerState {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	st := &EnforcerState{Time: time.Now().UTC().Format(time.RFC3339), Mode: e.mode}
+	st := &EnforcerState{Time: time.Now().UTC().Format(time.RFC3339), Mode: e.mode, Platform: e.dc.kind()}
 	ids, err := e.dc.listRunning(ctx)
 	if err == nil {
-		err = e.dc.get(ctx, "/networks", &st.Networks)
+		st.Networks, err = e.dc.networks(ctx)
 	}
 	if err != nil {
 		st.Error = err.Error()
@@ -271,7 +273,7 @@ func enforcerHandler(out *Dispatcher) http.Handler {
 			return
 		}
 		ev.Host = hostname
-		if ev.Source != "docker" {
+		if ev.Source != "docker" && ev.Source != "kubernetes" {
 			ev.Source = "enforcer"
 		}
 		out.Emit(ev)
@@ -354,14 +356,14 @@ func (s *stateStore) watch(ctx context.Context) {
 // fetchState asks the running sentinel for the enforcer's last report.
 func fetchState() (*EnforcerState, error) {
 	c := http.Client{Timeout: 10 * time.Second}
-	resp, err := c.Get("http://127.0.0.1" + envOr("SENTINEL_LISTEN", ":2801") + statePath)
+	resp, err := c.Get(selfURL() + statePath)
 	if err != nil {
 		return nil, fmt.Errorf("sentinel does not run in this container (use `docker compose exec sentinel`): %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusServiceUnavailable {
 		return nil, errors.New("no current report from the enforcer: it is starting, or not running " +
-			"(`docker compose logs enforcer`; with ENFORCE=host: `systemctl status hardbase-enforcer`)")
+			"(`docker compose logs enforcer`; with ENFORCE=host: `systemctl status hardbase-enforcer`; on Kubernetes: `kubectl logs -c enforcer`)")
 	}
 	var st EnforcerState
 	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
@@ -371,7 +373,7 @@ func fetchState() (*EnforcerState, error) {
 }
 
 // newLink builds the way to sentinel for a mode.
-func newLink(mode string, dc *DockerClient) *sentinelLink {
+func newLink(mode string, dc containerSource) *sentinelLink {
 	l := &sentinelLink{dc: dc, client: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}}
 	if mode == modeHost {
 		l.project = envOr("HARDBASE_PROJECT", "hardbase")

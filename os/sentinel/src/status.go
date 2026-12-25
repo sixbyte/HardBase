@@ -24,6 +24,7 @@ type Check struct {
 
 type ContainerStatus struct {
 	Name           string      `json:"name"`
+	Kube           *podRef     `json:"kubernetes,omitempty"`
 	Service        string      `json:"service,omitempty"`
 	Image          string      `json:"image"`
 	State          string      `json:"state"`
@@ -88,7 +89,11 @@ func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []str
 	}
 	v.OnViolation = map[string]string{}
 	for _, k := range []string{kindExec, kindFile, kindNetwork} {
-		v.OnViolation[k] = pol.OnViolation.of(k).String()
+		r := pol.OnViolation.of(k)
+		if enf != nil && enf.Mode == modeReport {
+			r.Action = actionAllow
+		}
+		v.OnViolation[k] = r.String()
 	}
 	v.Enforced = map[string]bool{}
 	for _, k := range []string{kindExec, kindFile, kindNetwork} {
@@ -126,7 +131,7 @@ func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []str
 		}
 	}
 	for svc := range ok {
-		found := false
+		found := ci.Kube != nil // NetworkPolicies decide there; they are not evaluated here
 		for _, peer := range peers {
 			if peer == svc {
 				found = true
@@ -136,12 +141,12 @@ func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []str
 			note("info", "allowed but not reachable", svc+" (not on a shared network or not running)")
 		}
 	}
-	if len(pol.Network.Egress) > 0 && !st.ExternalEgress {
+	if len(pol.Network.Egress) > 0 && !st.ExternalEgress && ci.Kube == nil {
 		note("info", "egress allowed but blocked", "only internal networks; the internet is unreachable anyway")
 	}
 	// writable mounts the policy does not cover
 	for _, m := range ci.Mounts {
-		if m.RW && !pathCovered(pol.Writable, m.Destination) {
+		if m.RW && !writableMount(pol.Writable, m.Destination) && !(ci.Kube != nil && strings.HasPrefix(m.Destination, "/dev/")) {
 			note("warn", "writable mount not in policy", m.Destination+" (writes will be detected)")
 		}
 	}
@@ -206,7 +211,7 @@ func status(args []string) error {
 		return err
 	}
 	if enf.Error != "" {
-		return fmt.Errorf("the enforcer cannot read Docker: %s", enf.Error)
+		return fmt.Errorf("the enforcer cannot read the containers: %s", enf.Error)
 	}
 	infos := enf.Infos
 	netByName := map[string]networkInfo{}
@@ -245,7 +250,17 @@ func status(args []string) error {
 		rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (services/*/policy.yaml)", len(policies))
 	}
 
-	if enf.Mode == modeObserve {
+	if enf.Platform == "kubernetes" {
+		rep.Monitoring["sentinel_rules"] = "debug-container, runtime-hardening, container lifecycle"
+		rep.Monitoring["falco"] = "not part of the Kubernetes setup"
+		if policies != nil {
+			rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (ConfigMap)", len(policies))
+		}
+	}
+	if enf.Mode == modeReport {
+		rep.Monitoring["enforcer"] = fmt.Sprintf("reporting only, blocks nothing; self-test: exec %s, file %s, network %s; hooks %s",
+			enf.Checks[kindExec], enf.Checks[kindFile], enf.Checks[kindNetwork], orDash(enf.Hooks, "network only"))
+	} else if enf.Mode == modeObserve {
 		rep.Monitoring["enforcer"] = "observing only (nothing outside a policy is blocked beyond the image hardening; set ENFORCE=container or ENFORCE=host in .env)"
 	} else {
 		rep.Monitoring["enforcer"] = fmt.Sprintf("blocking, runs as %s; self-test: exec %s, file %s, network %s; hooks %s",
@@ -281,6 +296,9 @@ func status(args []string) error {
 }
 
 func displayName(ci *containerInfo) string {
+	if ci.Kube != nil {
+		return ci.Kube.Namespace + "/" + ci.Name
+	}
 	if s := ci.Config.Labels["com.docker.compose.service"]; s != "" {
 		return s
 	}
@@ -289,7 +307,7 @@ func displayName(ci *containerInfo) string {
 
 func matchesAny(ci *containerInfo, f []string) bool {
 	for _, x := range f {
-		if x == displayName(ci) || x == strings.TrimPrefix(ci.Name, "/") {
+		if x == displayName(ci) || ci.Kube != nil && (x == ci.Kube.App || x == ci.Kube.Pod) || x == strings.TrimPrefix(ci.Name, "/") {
 			return true
 		}
 	}
@@ -309,7 +327,7 @@ func outputsSummary() string {
 
 func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string, pol *Policy, enf *EnforcerState) ContainerStatus {
 	hc := ci.HostConfig
-	st := ContainerStatus{Name: name, Service: ci.Config.Labels["com.docker.compose.service"], Image: ci.Config.Image,
+	st := ContainerStatus{Name: name, Kube: ci.Kube, Service: ci.Config.Labels["com.docker.compose.service"], Image: ci.Config.Image,
 		State: ci.State.Status, HardBaseImage: managed, ReadOnlyRoot: hc.ReadonlyRootfs}
 	if ci.State.Health != nil {
 		st.State += " (" + ci.State.Health.Status + ")"
@@ -337,7 +355,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	}
 	u := ci.Config.User
 	enforcer := isEnforcer(ci) // root and the host PID namespace are what it is for
-	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)")+map[bool]string{true: " (expected: reads the Docker socket)"}[enforcer])
+	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)")+map[bool]string{true: " (expected for the enforcer)"}[enforcer])
 	add(hc.ReadonlyRootfs, "read-only root filesystem", "")
 	dropAll := false
 	for _, c := range hc.CapDrop {
@@ -348,7 +366,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	capDetail := "drop " + orDash(strings.Join(hc.CapDrop, ","), "none") + "; add " + orDash(strings.Join(hc.CapAdd, ","), "none")
 	add(dropAll && len(hc.CapAdd) == 0 || dropAll && allowedCaps(ci), "capabilities", capDetail)
 	nnp := false
-	seccomp, apparmor := "Docker default profile", "default"
+	seccomp, apparmor := "default profile", "default"
 	for _, o := range hc.SecurityOpt {
 		switch {
 		case strings.HasPrefix(o, "no-new-privileges") && !strings.HasSuffix(o, "false"):
@@ -363,19 +381,19 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	add(!hc.Privileged, "not privileged", "")
 	hostNS := []string{}
 	for k, m := range map[string]string{"network": hc.NetworkMode, "pid": hc.PidMode, "ipc": hc.IpcMode} {
-		if m == "host" && !(enforcer && k == "pid") {
+		if m == "host" && !(k == "pid" && (enforcer || besideEnforcer(ci))) {
 			hostNS = append(hostNS, k)
 		}
 	}
 	sort.Strings(hostNS)
-	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ",")+map[bool]string{true: "pid is expected here"}[enforcer && hc.PidMode == "host"])
+	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ",")+map[bool]string{true: "pid is expected here"}[(enforcer || besideEnforcer(ci)) && hc.PidMode == "host"])
 	sockDetail := "not mounted"
 	for _, m := range ci.Mounts {
-		if strings.HasSuffix(m.Source, "docker.sock") {
+		if runtimeSocket(m.Source) {
 			sockDetail = "mounted (" + m.Source + ")"
 		}
 	}
-	add(sockDetail == "not mounted" || enforcer, "Docker socket", sockDetail+map[bool]string{true: "; expected: the enforcer reads Docker for sentinel"}[enforcer && sockDetail != "not mounted"])
+	add(sockDetail == "not mounted" || enforcer, "container runtime socket", sockDetail+map[bool]string{true: "; expected: the enforcer reads Docker for sentinel"}[enforcer && sockDetail != "not mounted"])
 	add(seccomp != "unconfined", "seccomp", seccomp)
 	st.Hardening = append(st.Hardening, Check{"info", "AppArmor", apparmor})
 	lim := []string{}
@@ -416,6 +434,12 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 
 	// --- network ---
 	reach := map[string]bool{}
+	if ci.Kube != nil {
+		st.Networks = []string{"pod network; what the NetworkPolicies allow is not shown here"}
+		if hc.NetworkMode == "host" {
+			st.Networks = []string{"network of the node"}
+		}
+	}
 	for n := range ci.NetworkSettings.Networks {
 		ni := nets[n]
 		desc := n
@@ -467,19 +491,27 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	// --- detection rules that apply ---
 	st.Detections = append(st.Detections, "start / stop / abnormal exit / OOM / unhealthy -> logged")
 	if managed {
-		st.Detections = append(st.Detections,
-			"docker exec into this container -> high",
+		exec := "docker exec into this container -> high"
+		if ci.Kube != nil {
+			exec = "debug container added to the pod -> high"
+		}
+		st.Detections = append(st.Detections, exec,
 			"started with settings that break the hardening policy -> high")
 		f := "  (Falco not running: rule inactive)"
+		if ci.Kube != nil {
+			f = "  (kernel check not active)"
+		}
 		if falco {
 			f = ""
 		}
-		st.Detections = append(st.Detections,
-			"failed command execution (e.g. /bin/sh, which the image does not have) -> error"+f,
-			"write to the read-only root filesystem refused (EROFS) -> warning"+f,
-			"execution from /tmp, /dev/shm or memfd -> critical"+f,
-			"read of service-account tokens or another process's environ -> error"+f,
-			"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)
+		if ci.Kube == nil {
+			st.Detections = append(st.Detections,
+				"failed command execution (e.g. /bin/sh, which the image does not have) -> error"+f,
+				"write to the read-only root filesystem refused (EROFS) -> warning"+f,
+				"execution from /tmp, /dev/shm or memfd -> critical"+f,
+				"read of service-account tokens or another process's environ -> error"+f,
+				"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)
+		}
 		if enforcer {
 			st.Detections = append(st.Detections, "stopping it, or a check that does not work -> medium / high")
 		} else if pol != nil {
@@ -505,7 +537,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 			st.Detections = append(st.Detections,
 				"no policy.yaml for this image: only outbound internet connections are reported -> warning"+f)
 		}
-	} else {
+	} else if ci.Kube == nil {
 		st.Detections = append(st.Detections, "docker exec into this container -> medium")
 	}
 	return st
@@ -589,8 +621,12 @@ func printReport(r StatusReport) {
 		fmt.Fprintf(w, "    networks   : %s\n", orDash(strings.Join(c.Networks, "; "), "none"))
 		fmt.Fprintf(w, "    published  : %s\n", orDash(strings.Join(c.Published, ", "), "none (not reachable from the host)"))
 		fmt.Fprintf(w, "    listening  : %s\n", orDash(strings.Join(c.Listening, ", "), "none declared"))
-		fmt.Fprintf(w, "    can reach  : %s\n", orDash(strings.Join(c.CanReach, ", "), "no other containers"))
-		if c.ExternalEgress {
+		if c.Kube == nil {
+			fmt.Fprintf(w, "    can reach  : %s\n", orDash(strings.Join(c.CanReach, ", "), "no other containers"))
+		}
+		if c.Kube != nil {
+			fmt.Fprintf(w, "    internet   : decided by the NetworkPolicies\n")
+		} else if c.ExternalEgress {
 			fmt.Fprintf(w, "    internet   : allowed\n")
 		} else {
 			fmt.Fprintf(w, "    internet   : blocked\n")
@@ -601,7 +637,7 @@ func printReport(r StatusReport) {
 			fmt.Fprintf(w, "    listen      : %s\n", orDash(strings.Join(p.Listen, ", "), "none (any listening port is detected)"))
 			fmt.Fprintf(w, "    connect to  : %s\n", orDash(strings.Join(p.Connect, "; "), "none (any connection to a container is detected)"))
 			fmt.Fprintf(w, "    internet    : %s\n", orDash(strings.Join(p.Egress, "; "), "none (any outbound connection is detected)"))
-			fmt.Fprintf(w, "    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports\n")
+			fmt.Fprintf(w, "    always      : %s, replies on listen ports\n", map[bool]string{true: "cluster DNS", false: "Docker DNS 127.0.0.11 (container names)"}[c.Kube != nil])
 			var off []string
 			for _, k := range []string{kindExec, kindFile, kindNetwork} {
 				if !p.Enforced[k] {

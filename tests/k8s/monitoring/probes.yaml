@@ -1,0 +1,38 @@
+# tests/enforce/src: does what its policy allows and what it does not. `probe-quiet` has notify: false.
+apiVersion: v1
+kind: Pod
+metadata: { name: probe-block, namespace: outside, labels: { app.kubernetes.io/name: probe } }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: probe
+      image: hardbase/probe-block:dev
+      env: [{ name: PEER, value: log-receiver }, { name: DELAY, value: 8s }]
+      securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: data, mountPath: /data }]
+  volumes: [{ name: tmp, emptyDir: {} }, { name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Pod
+metadata: { name: probe-quiet, namespace: outside, labels: { app.kubernetes.io/name: probe } }
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: { runAsNonRoot: true, runAsUser: 65532, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: probe
+      image: hardbase/probe-quiet:dev
+      env: [{ name: PEER, value: log-receiver }, { name: DELAY, value: 8s }]
+      securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: data, mountPath: /data }]
+  volumes: [{ name: tmp, emptyDir: {} }, { name: data, emptyDir: {} }]
+---
+# Runs a HardBase image without the hardening: sentinel must report the settings
+apiVersion: v1
+kind: Pod
+metadata: { name: weak, namespace: outside, labels: { app.kubernetes.io/name: weak } }
+spec:
+  terminationGracePeriodSeconds: 0
+  containers: [{ name: weak, image: "hardbase/sample-web:dev" }]
