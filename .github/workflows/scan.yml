@@ -1,7 +1,7 @@
 name: daily-scan
 
-# Scans the published images daily. When a fixable HIGH / CRITICAL vulnerability is found,
-# it triggers the images workflow to rebuild and opens an issue.
+# Scans the published images daily. When a fixable HIGH / CRITICAL vulnerability is found, or an
+# image could not really be scanned, it triggers the images workflow to rebuild and opens an issue.
 on:
   schedule:
     - cron: "0 21 * * *"   # daily 06:00 JST
@@ -24,14 +24,14 @@ jobs:
       matrix:
         image: [base-static, base-glibc, sentinel, sample-web, nginx, postgres, redis]
     steps:
+      - uses: actions/checkout@v5
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       # Fails this job on findings (which triggers the rebuild job)
       - name: Trivy
         run: |
-          docker run --rm -v "$HOME/.docker:/root/.docker:ro" aquasec/trivy:latest image \
-            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            --format table "${REGISTRY}/${{ matrix.image }}:latest" | tee report.txt
+          set -o pipefail   # without it, tee hides a failed scan
+          os/tools/scan-image.sh "${REGISTRY}/${{ matrix.image }}:latest" -v "$HOME/.docker:/root/.docker:ro" 2>&1 | tee report.txt
       - name: Summary
         if: failure()
         run: |
@@ -54,7 +54,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh issue create --repo "${{ github.repository }}" \
-            --title "Fixable vulnerabilities found: $(date -u +%Y-%m-%d)" \
-            --body "The daily scan found fixable HIGH/CRITICAL vulnerabilities, so a rebuild was triggered. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            --title "Vulnerability scan failed: $(date -u +%Y-%m-%d)" \
+            --body "The daily scan found fixable HIGH/CRITICAL vulnerabilities or could not scan an image (SCAN FAIL), so a rebuild was triggered. Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
           If they remain after the rebuild, wait for the upstream fix (Debian / official images) or move to a newer major version."

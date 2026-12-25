@@ -6,6 +6,7 @@ P=/usr/lib/postgresql/$V
 mods=$(ls "$P"/lib/*.so | grep -v llvmjit)
 # shellcheck disable=SC2086
 collect.sh "$R" "$P/bin/postgres" "$P/bin/pg_isready" $mods "/usr/share/postgresql/$V"
+record-component.sh "$R" postgresql "$("$P/bin/postgres" --version)"
 rm -rf "$R/usr/share/postgresql/$V/man"
 mkdir -p "$R/var/lib/postgresql/data" "$R/etc"
 # Add the runtime user (UID 999) to passwd/group (base entries + postgres)

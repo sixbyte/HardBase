@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1.7
 # Web server / reverse proxy example: moves only what nginx needs at runtime from the official image onto the minimal OS.
 # Named contexts: base = base-glibc image, tools = os/tools
-ARG NGINX_IMAGE=nginx:1.29-trixie
+ARG NGINX_IMAGE=nginx:1.30-trixie
 
 # 1) build: a regular image with a shell and apt. Install anything you need here
 FROM ${NGINX_IMAGE} AS build
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
-RUN collect.sh /rootfs /usr/sbin/nginx /etc/nginx/mime.types
+COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
+RUN collect.sh /rootfs /usr/sbin/nginx /etc/nginx/mime.types \
+ && record-component.sh /rootfs nginx "$(nginx -v 2>&1)"
 COPY nginx.conf /rootfs/etc/nginx/nginx.conf
 COPY static/ /rootfs/usr/share/nginx/html/
 

@@ -26,11 +26,9 @@ lint:             ## Static checks for every Dockerfile
 	set -e; for f in os/*/Dockerfile services/*/Dockerfile templates/*/Dockerfile; do \
 	  echo "hadolint $$f"; docker run --rm -i -v $(CURDIR)/.hadolint.yaml:/.config/hadolint.yaml:ro hadolint/hadolint hadolint - < $$f; done
 
-scan:             ## Fail on fixable HIGH/CRITICAL vulnerabilities
-	set -e; for i in $(OS_IMAGES) $(EXAMPLE_IMAGES); do \
-	  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
-	    --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 $(REGISTRY)/$$i:$(TAG); \
-	done
+scan:             ## Fail on fixable HIGH/CRITICAL vulnerabilities, or if an image was not really scanned
+	rc=0; for i in $(OS_IMAGES) $(EXAMPLE_IMAGES); do \
+	  os/tools/scan-image.sh $(REGISTRY)/$$i:$(TAG) $(SCAN_DOCKER_ARGS) || rc=1; done; exit $$rc
 
 smoke:            ## Start the example and check that it answers
 	cd $(EXAMPLE) && docker compose up -d --build --wait

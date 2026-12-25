@@ -476,7 +476,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `scan.yml` | 毎日 06:00 JST | 公開中のイメージをスキャンし、修正版のある HIGH/CRITICAL が見つかれば再ビルドと Issue 作成 |
 | `renovate.json` | 毎週月曜 | Go・ベースイメージ・Actions の更新 PR（Actions は SHA で固定、DB のメジャー版は個別 PR） |
 
-> **既知の制限：** Trivy は HardBase の OS ID を認識しないため、現在はイメージ内の Debian パッケージをスキャンしていません（`Unsupported os`、「Not scanned」）。スキャンされるのは Go バイナリだけです。そのため、`make scan` や `scan.yml` が成功していても、既知の脆弱性がないことの証明にはなりません。
+> **スキャンの対象。** Debian パッケージ（`collect.sh` がコピーしたライブラリを含む）、Go のバイナリ、そして nginx・Redis・PostgreSQL の本体です。本体は、イメージに入れた SBOM を Bitnami の脆弱性データベースと照合して検査します。どれかを読み取れなかった場合はスキャンが失敗するため、「未検査」が合格と表示されることはありません。対象外：他のソフトウェアに静的リンクされたライブラリ（Redis の jemalloc など）と、Debian パッケージに属さず SBOM もないファイル（`os/tools/record-component.sh` で追加できます）。修正版のない脆弱性は報告しません。
 
 更新 PR を受け取るには、リポジトリに [Renovate GitHub App](https://github.com/apps/renovate) をインストールしてください。
 
