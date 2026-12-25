@@ -40,6 +40,8 @@ jobs:
       - run: make test-logging
       - run: make example-clean
       - run: make test-enforce
+      # The fallback for kernels that were not booted with the BPF LSM (e.g. Ubuntu defaults)
+      - run: ENFORCE_HOOKS=fmod_ret NO_BUILD=1 tests/enforce/run.sh
       - if: always()
         run: (cd examples/full-stack && docker compose --profile test logs --no-color | tail -200); make example-clean
 
