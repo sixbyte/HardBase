@@ -122,15 +122,16 @@ const map = $('#map');
 if (map) {
   const names = {
     client: [t('Client', '利用者'), ''], nginx: ['nginx', 'base-glibc'], web: [t('Web app', 'Webアプリ'), 'base-static'], db: ['PostgreSQL', 'base-glibc'], redis: ['Redis', 'base-glibc'],
-    kernel: [t('Kernel checks', 'カーネルの検査'), t('policy of every container', '全コンテナのポリシー')], docker: ['Docker Engine', ''], enforcer: ['enforcer', t('reads Docker', 'Dockerを読む')], sentinel: ['sentinel', t('sends logs', 'ログを送る')], siem: ['syslog / SIEM', ''] };
-  const wide = { box: '0 0 1200 560', w: 132, h: 58,
-    at: { client: [80, 130], nginx: [345, 130], web: [590, 130], db: [890, 85], redis: [890, 185], kernel: [618, 325, 690], docker: [345, 470], enforcer: [590, 470], sentinel: [835, 470], siem: [1110, 470, 150] },
-    host: [190, 12, 825, 536], zones: [[240, 42, 440, 200, 'frontend', 256, 230], [500, 28, 490, 226, t('backend: no way out', 'backend：外部へ出られない'), 688, 242]],
-    e: { cn: 'M146 130H279', nw: 'M411 130H524', wd: 'M656 122L824 90', wr: 'M656 140L824 180', nk: 'M345 159V296', wk: 'M590 159V296', dk: 'M890 214V296', ke: 'M590 354V441', de: 'M411 470H524', es: 'M656 470H769', sm: 'M901 470H1035' }, x: [345, 278] };
-  const tall = { box: '0 0 380 690', w: 104, h: 50,
-    at: { client: [80, 34], nginx: [80, 132], web: [80, 236], db: [204, 332], redis: [312, 332], kernel: [190, 428, 348], docker: [72, 532], enforcer: [190, 532], sentinel: [308, 532], siem: [308, 652, 124] },
-    host: [6, 72, 368, 510], zones: [[16, 84, 144, 194, 'frontend', 92, 274], [24, 196, 344, 172, t('backend: no way out', 'backend：外部へ出られない'), 178, 218]],
-    e: { cn: 'M80 59V107', nw: 'M80 157V211', wd: 'M132 236H204V307', wr: 'M132 230H312V307', nk: 'M28 132H12V428H16', wk: 'M80 261V403', dk: 'M204 357V403', ke: 'M190 453V507', de: 'M124 532H138', es: 'M242 532H256', sm: 'M308 557V627' }, x: [13, 392] };
+    kernel: [t('Kernel checks', 'カーネルの検査'), t('policies of all four services', '4つのサービスのポリシー')], docker: ['Docker Engine', ''], enforcer: ['enforcer', t('reads Docker', 'Dockerを読む')], sentinel: ['sentinel', t('sends logs', 'ログを送る')], siem: ['syslog / SIEM', ''] };
+  const watched = t('Monitored: all four services', '監視対象：4つのサービスすべて'), server = t('Your server: host OS not covered', 'サーバ：ホストOSは対象外');
+  const wide = { box: '0 -50 1240 610', w: 132, h: 58,
+    at: { client: [80, 130], nginx: [345, 130], web: [590, 130], db: [800, 85], redis: [950, 185], kernel: [648, 325, 738], docker: [345, 470], enforcer: [590, 470], sentinel: [835, 470], siem: [1155, 470, 150] },
+    host: [190, -42, 865, 594], watch: [214, -20, 828, 286], zones: [[240, 42, 440, 200, 'frontend', 256, 230], [500, 28, 530, 226, t('backend: no way out', 'backend：外部へ出られない'), 762, 242]],
+    e: { cn: 'M146 130H279', nw: 'M411 130H524', wd: 'M656 122L734 96', wr: 'M656 142L884 180', nk: 'M345 159V296', wk: 'M590 159V296', dk: 'M750 114V296', rk: 'M985 214V296', ke: 'M590 354V441', de: 'M411 470H524', es: 'M656 470H769', sm: 'M901 470H1080' }, x: [345, 281] };
+  const tall = { box: '-10 -44 400 730', w: 104, h: 50,
+    at: { client: [80, -14], nginx: [80, 132], web: [80, 236], db: [204, 332], redis: [312, 332], kernel: [190, 428, 348], docker: [72, 532], enforcer: [190, 532], sentinel: [308, 532], siem: [308, 652, 124] },
+    host: [-6, 28, 392, 566], watch: [6, 42, 368, 336, 134], zones: [[16, 84, 144, 194, 'frontend', 92, 274], [24, 196, 344, 172, t('backend: no way out', 'backend：外部へ出られない'), 178, 218]],
+    e: { cn: 'M80 11V107', nw: 'M80 157V211', wd: 'M132 236H204V307', wr: 'M132 230H312V307', nk: 'M28 132H20V403', wk: 'M80 261V403', dk: 'M204 357V403', rk: 'M312 357V403', ke: 'M190 453V507', de: 'M124 532H138', es: 'M242 532H256', sm: 'M308 557V627' }, x: [20, 390] };
   const flows = {
     request: { on: ['client', 'nginx', 'web', 'db', 'redis'], e: ['cn', 'nw', 'wd', 'wr'], s: [
       t('A request reaches nginx, the only service with a published port.', 'リクエストを受けるのは、ポートを公開しているnginxだけです。'),
@@ -150,12 +151,12 @@ if (map) {
     const L = small.matches ? tall : wide, f = flows[flow];
     const node = id => { const [x, y, w = L.w] = L.at[id], [a, b] = id === 'client' && f.bad ? [t('Attacker', '攻撃者'), ''] : names[id];
       return `<g class="n ${f.bad === id ? 'bad' : f.on.includes(id) ? 'on' : ''}"><rect x="${x - w / 2}" y="${y - L.h / 2}" width="${w}" height="${L.h}" rx="8"/><text x="${x}" y="${y + (b ? -2 : 6)}"${L === tall ? ' style="font-size:14px"' : ''}>${a}</text>${b ? `<text class="s" x="${x}" y="${y + 17}">${b}</text>` : ''}</g>`; };
-    const [hx, hy, hw, hh] = L.host, ids = Object.keys(L.e).sort((a, b) => f.e.includes(a) - f.e.includes(b));
-    map.innerHTML = `<svg viewBox="${L.box}" role="img" aria-label="${t('Map of a HardBase server', 'HardBaseサーバの構成図')}"><rect class="host" x="${hx}" y="${hy}" width="${hw}" height="${hh}" rx="14"/>` +
+    const [hx, hy, hw, hh] = L.host, [wx, wy, ww, wh, wl = 16] = L.watch, ids = Object.keys(L.e).sort((a, b) => f.e.includes(a) - f.e.includes(b));
+    map.innerHTML = `<svg viewBox="${L.box}" role="img" aria-label="${t('Map of a HardBase server', 'HardBaseサーバの構成図')}"><rect class="host" x="${hx}" y="${hy}" width="${hw}" height="${hh}" rx="14"/><rect class="watch" x="${wx}" y="${wy}" width="${ww}" height="${wh}" rx="14"/><text class="wt" x="${wx + wl}" y="${wy + 26}">${watched}</text>` +
       L.zones.map(z => `<rect class="zone" x="${z[0]}" y="${z[1]}" width="${z[2]}" height="${z[3]}" rx="12"/>`).join('') +
       ids.map(k => `<path class="${f.e.includes(k) ? 'on' : ''}" d="${L.e[k]}"/>`).join('') +
       L.zones.map(z => `<text class="zt" x="${z[5]}" y="${z[6]}">${z[4]}</text>`).join('') +
-      `<text class="zt" x="${hx + 18}" y="${hy + hh - 14}">${t('Your server', 'サーバ')}</text>` +
+      `<text class="zt" x="${hx + 18}" y="${hy + hh - 14}">${server}</text>` +
       Object.keys(names).map(node).join('') +
       (f.x ? `<g transform="translate(${L.x})"><circle r="15" fill="#ff6b2c"/><path class="x" style="stroke:#111a17;stroke-width:4" d="M-6-6L6 6M6-6L-6 6"/></g>` : '') + '</svg>';
     $('#steps').innerHTML = f.s.map(s => `<li>${s}</li>`).join('');

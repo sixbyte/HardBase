@@ -104,8 +104,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 .map svg{display:block;width:100%;height:auto;font-family:var(--sans)}
 .map .zone{fill:#ffffff0a;stroke:var(--line);stroke-width:1.5}
 .map .host{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:3 6}
+.map .watch{fill:#ffffff0d;stroke:var(--bone);stroke-width:2}
+.map .wt{fill:var(--bone);font-size:15px;font-weight:650}
 .map .zt{fill:var(--fog);font-size:14px}
-.map .n rect{fill:var(--cell);transition:fill .3s}
+.map .n rect{fill:#3d5149;transition:fill .3s}
 .map .n text{fill:var(--bone);font-weight:650;font-size:16px;text-anchor:middle}
 .map .n .s{font-weight:400;font-size:13px;fill:var(--fog)}
 .map .n.on rect{fill:var(--bone)}.map .n.on text{fill:var(--ink)}.map .n.on .s{fill:var(--moss)}

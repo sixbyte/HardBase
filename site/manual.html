@@ -260,6 +260,7 @@ make status</pre></div>
 <li>It does not prevent the exploitation of a bug, such as a buffer overflow, and does not detect the moment of the break-in.</li>
 <li>It does not detect harmful use of permitted actions, or data hidden in DNS lookups.</li>
 <li>The kernel checks start once the enforcer has seen the container’s start event. In the moments before that, only the image and the container settings protect it.</li>
+<li>The enforcer covers containers. It does not watch or block programs that run directly on the server.</li>
 <li>If you stop the enforcer, blocking ends. The stop is reported. If the enforcer crashes, containers that are already running stay protected.</li>
 <li>If the kernel does not accept the checks, HardBase reports this and goes on monitoring without blocking.</li>
 </ul>
