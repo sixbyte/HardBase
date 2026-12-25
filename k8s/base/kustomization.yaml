@@ -1,0 +1,15 @@
+# Do not apply this directory: the images have no tag here. Use an overlay (k8s/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hardbase
+resources:
+  - namespace.yaml
+  - admission.yaml
+  - network-policies.yaml   # generated: make k8s-policy
+  - nginx.yaml
+  - web.yaml
+  - db.yaml
+  - redis.yaml
+configMapGenerator:
+  - name: nginx-config
+    files: [nginx.conf]

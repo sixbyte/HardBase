@@ -133,6 +133,8 @@ With `ENFORCE=container` or `host`, everything outside the policy is also refuse
 
 Falco checks the destination port and protocol of internal connections; which container is on the other end is limited by the compose networks. `make status` shows both and notes any container the network can reach but the policy does not allow.
 
+On Kubernetes, `listen`, `connect` and `egress` become NetworkPolicies, and none of the Falco or enforcer columns apply yet: see [k8s/README.md](../k8s/README.md).
+
 ### Samples
 
 | File | Case |

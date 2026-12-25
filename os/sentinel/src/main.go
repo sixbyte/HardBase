@@ -5,7 +5,7 @@
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
 //	sentinel status       print the security status of every running container (--json, or service names)
 //	sentinel enforce      watch Docker, and block what leaves a service's policy (-mode observe | container | host)
-//	sentinel policy      check or compile service policies (policy.yaml) into Falco rules
+//	sentinel policy       check service policies (policy.yaml), or turn them into Falco rules or Kubernetes NetworkPolicies
 //	sentinel healthcheck  health check (for images without a shell)
 package main
 

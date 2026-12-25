@@ -185,6 +185,7 @@ sequenceDiagram
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
 | `policies/` | ポリシーの書式とサンプル、HardBase 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
+| `k8s/` | Kubernetes 用の構成（Kustomize）。NetworkPolicy は `policy.yaml` から生成 |
 | `site/` | 紹介サイト：トップページとマニュアル（英語・日本語）。ビルド不要の静的ファイル |
 | `docs/` | 検知の実証とその取得ログ |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
@@ -320,6 +321,19 @@ flowchart LR
 7. **更新を続ける。** 週次の再ビルドと毎日のスキャンで新しいイメージが公開されます。`TAG` を更新して手順5を繰り返します。
 
 **`ghcr.io/<owner>/secureos` からの移行。** 2026年12月まではこの場所にイメージを公開していました。それより新しいバージョンは `ghcr.io/<owner>/hardbase` にだけあります。各ホストでリポジトリを更新し（`git pull`）、`.env` の `REGISTRY` と `TAG` を同時に変えてから、手順5を繰り返します。`TAG` だけを変えた場合は `docker compose pull` が失敗し、稼働中のコンテナはそのまま動き続けます。`ENFORCE=host` の場合は、`sudo make enforcer-install` も実行してください。古い enforcer は新しいイメージ名を認識せず、遮断できないためです。旧イメージで動いているコンテナも、引き続き監視と遮断の対象です。
+
+## Kubernetes で動かす
+
+同じイメージを Kubernetes 1.35 以降で動かせます。
+
+```sh
+kubectl apply -k k8s/overlays/ghcr   # nginx、サンプル Web アプリ、PostgreSQL、Redis
+k8s/create-secrets.sh                # パスワードを生成
+```
+
+Pod は非 root、読み取り専用のルートファイルシステム、ケーパビリティなしで動き、これより弱い設定の Pod は API サーバが拒否します。各 `policy.yaml` から生成した NetworkPolicy が、それ以外の通信を拒否します（NetworkPolicy に対応したネットワークプラグインが必要です）。
+
+**監視と遮断（sentinel、enforcer、Falco ルール、`make status`）は、今のところ Docker でのみ動きます。** 必要な環境、制限、テスト済みの範囲は [k8s/README.md](k8s/README.md)（英語）にあります。
 
 ## サービスポリシー：各サービスに許可すること
 
@@ -546,7 +560,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | ワークフロー | タイミング | 内容 |
 | --- | --- | --- |
 | `site.yml` | `site/` を変更した main への push | 紹介サイトを GitHub Pages に公開 |
-| `images.yml`（PR） | プルリクエスト | lint、ビルド（硬化チェック込み）、脆弱性スキャン、起動確認、ログ出力テスト |
+| `images.yml`（PR） | プルリクエスト | lint、ビルド（硬化チェック込み）、脆弱性スキャン、起動確認、ログ出力テスト、遮断のテスト、Kubernetes のテスト用クラスタへの展開 |
 | `images.yml`（main・週次） | main への push、毎週月曜 03:00 JST | キャッシュなしのマルチアーキ（amd64・arm64）ビルド、GHCR への push、Cosign のキーレス署名、SBOM と来歴 |
 | `scan.yml` | 毎日 06:00 JST | 公開中のイメージをスキャンし、修正版のある HIGH/CRITICAL が見つかれば再ビルドと Issue 作成 |
 | `renovate.json` | 毎週月曜 | Go・ベースイメージ・Actions の更新 PR（Actions は SHA で固定、DB のメジャー版は個別 PR） |
@@ -568,13 +582,16 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make policy` / `make policy-check` | サービスポリシーの再コンパイル（と Falco の再読み込み）／全ポリシーの検証 |
 | `make test-enforce` | 違反が設定どおりに遮断・許可・通知されるかのテスト |
 | `make test-enforce-host` | ホストのサービスとして動かした場合の同じテスト（導入して削除する。sudo が必要） |
+| `make example-build` | サービスのイメージをビルド |
+| `make k8s-policy` / `make k8s-check` | Kubernetes の NetworkPolicy を `policy.yaml` から再生成／最新かどうかを確認 |
+| `make test-k8s` | `k8s/` を新しい kind クラスタに展開してテスト（kind と kubectl が必要） |
 | `sudo make enforcer-install` / `sudo make enforcer-uninstall` | ホストのサービス（`ENFORCE=host`）の導入・更新／削除 |
 | `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
 
 ## ロードマップ
 
 - 学習によるサービス別 seccomp プロファイルとワークロード許可リスト
-- Kubernetes マニフェスト（Kustomize）と Argo CD
+- Kubernetes での監視と遮断
 - イミュータブルなノードOS
 
 ## ライセンス
