@@ -122,5 +122,4 @@ jobs:
       - name: Scan pushed image
         run: |
           # Mount the login from docker/login-action so Trivy can pull the private image
-          docker run --rm -v "$HOME/.docker:/root/.docker:ro" aquasec/trivy:latest image --scanners vuln --severity HIGH,CRITICAL \
-            --ignore-unfixed --exit-code 1 "${REGISTRY}/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+          os/tools/scan-image.sh "${REGISTRY}/${{ matrix.image }}@${{ steps.build.outputs.digest }}" -v "$HOME/.docker:/root/.docker:ro"

@@ -479,7 +479,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `scan.yml` | Daily 06:00 JST | Scans the published images; fixable HIGH/CRITICAL findings trigger a rebuild and an issue |
 | `renovate.json` | Mondays | Update PRs for Go, base images and Actions (Actions pinned to SHAs; database major versions as separate PRs) |
 
-> **Known limitation:** Trivy does not recognise the HardBase OS ID, so it currently skips the Debian packages in these images (`Unsupported os`, "Not scanned"). Only Go binaries are scanned. A green `make scan` or `scan.yml` run is therefore not evidence that the images have no known vulnerabilities.
+> **What the scan covers.** Debian packages (including the libraries `collect.sh` copies), Go binaries, and nginx, Redis and PostgreSQL themselves, through an SBOM that is matched against the Bitnami vulnerability database. The scan fails if any of these could not be read, so "not scanned" never shows as a pass. Not covered: libraries linked statically into other software (for example jemalloc in Redis), and files you copy in that belong to no Debian package and have no SBOM (add one with `os/tools/record-component.sh`). Vulnerabilities without a fix are not reported.
 
 Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repository to get update PRs.
 

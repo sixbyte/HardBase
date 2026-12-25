@@ -5,7 +5,9 @@ ARG REDIS_IMAGE=redis:8-trixie
 
 FROM ${REDIS_IMAGE} AS build
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
+COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
 RUN collect.sh /rootfs /usr/local/bin/redis-server \
+ && record-component.sh /rootfs redis "$(redis-server --version)" \
  && mkdir -p /rootfs/data /rootfs/etc/redis \
  && chown 999:999 /rootfs/data && chmod 700 /rootfs/data \
  && printf 'root:x:0:0:root:/root:/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/sbin/nologin\nredis:x:999:999:redis:/data:/sbin/nologin\n' > /rootfs/etc/passwd \

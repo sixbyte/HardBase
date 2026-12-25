@@ -11,6 +11,7 @@ copy_path() {
   case "$src" in /lib/*|/lib64/*|/bin/*|/sbin/*) src="/usr$src" ;; esac
   mkdir -p "$R$(dirname "$src")"
   cp -a "$src" "$R$src"
+  readlink -f "$src" >> "$copied"
   if [ -L "$src" ]; then
     real=$(readlink -f "$src")
     mkdir -p "$R$(dirname "$real")"
@@ -19,6 +20,7 @@ copy_path() {
 }
 
 list=$(mktemp)
+copied=$(mktemp)
 for p in "$@"; do
   if [ -d "$p" ]; then
     mkdir -p "$R$p"
@@ -36,4 +38,14 @@ while read -r f; do
   ldd "$f" 2>/dev/null | awk '/=> \//{print $3} /^\t\/.*ld-linux/{print $1}'
 done < "$list" | sort -u | while read -r lib; do
   copy_path "$lib"
+done
+
+# Record the Debian package that owns each copied file, so that vulnerability scanners see it.
+# This replaces the entry of the base image where a newer or older copy of a library overwrites it.
+mkdir -p "$R/var/lib/dpkg/status.d"
+sort -u "$copied" | while read -r f; do
+  # dpkg may know the file under its path from before the usrmerge (/lib/... instead of /usr/lib/...)
+  dpkg-query -S "$f" 2>/dev/null || dpkg-query -S "${f#/usr}" 2>/dev/null || true
+done | sed -n 's/^\([^ ]*\): .*/\1/p' | sort -u | while read -r pkg; do
+  dpkg-query -s "$pkg" > "$R/var/lib/dpkg/status.d/${pkg%%:*}"
 done

@@ -18,9 +18,14 @@ echo 'hosts: files dns' > "$R/etc/nsswitch.conf"
 cat > "$R/etc/os-release" <<'O'
 NAME="HardBase"
 ID=hardbase
+ID_LIKE=debian
 PRETTY_NAME="HardBase minimal container base"
 HOME_URL="https://example.invalid/hardbase"
 O
+# Vulnerability scanners need the Debian release and the package records to match advisories
+cp /etc/debian_version "$R/etc/debian_version"
+mkdir -p "$R/var/lib/dpkg/status.d"
+for p in ca-certificates tzdata; do dpkg-query -s "$p" > "$R/var/lib/dpkg/status.d/$p"; done
 chown 65532:65532 "$R/home/nonroot"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/ca-certificates.crt"
 cp -a /usr/share/zoneinfo/UTC /usr/share/zoneinfo/Etc "$R/usr/share/zoneinfo/" 2>/dev/null || true

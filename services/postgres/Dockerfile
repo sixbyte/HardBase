@@ -9,6 +9,7 @@ ARG PG_IMAGE=postgres:${PG_MAJOR}-trixie
 FROM ${PG_IMAGE} AS build
 ARG PG_MAJOR
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
+COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
 COPY prepare.sh /usr/local/bin/prepare.sh
 RUN prepare.sh /rootfs ${PG_MAJOR}
 
