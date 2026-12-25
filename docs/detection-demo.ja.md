@@ -54,7 +54,7 @@ capabilities 全削除、`no-new-privileges`、`/tmp` は `noexec,nosuid,nodev` 
 
 監視は2つのレイヤーに分かれ、どちらがどの段階を見るかが重要です。
 
-- **sentinel** は **Docker のイベントストリーム**（読み取り専用ソケットプロキシ経由）を読みます。
+- **sentinel** は **Docker のイベントストリーム**（enforcer 経由）を読みます。
   Docker API 上の操作（`docker exec`、`docker run`）は見えますが、**実行中プロセスの内部**は見えません。
 - **Falco** は **カーネルのシステムコール**を読みます。コンテナ内部のペイロード動作（サービスプロセスが
   発行する `execve`/`open`）を見られる唯一のレイヤーです。

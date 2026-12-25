@@ -10,12 +10,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 )
 
 // `sentinel status` prints the security posture of every running container:
 // hardening, allowed processes, file access, network reachability and the detection
-// rules that apply. It reads Docker through the same read-only proxy as the monitor.
+// rules that apply. It shows what the enforcer last reported.
 
 type Check struct {
 	Status string `json:"status"` // ok | warn | info
@@ -202,23 +201,16 @@ func status(args []string) error {
 			filter = append(filter, a)
 		}
 	}
-	dc, err := newDockerClient(envOr("DOCKER_HOST", "unix:///var/run/docker.sock"))
+	enf, err := fetchState()
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	ids, err := dc.listRunning(ctx)
-	if err != nil {
-		return err
+	if enf.Error != "" {
+		return fmt.Errorf("the enforcer cannot read Docker: %s", enf.Error)
 	}
-	var nets []networkInfo
-	if err := dc.get(ctx, "/networks", &nets); err != nil {
-		return err
-	}
+	infos := enf.Infos
 	netByName := map[string]networkInfo{}
-	for _, n := range nets {
+	for _, n := range enf.Networks {
 		netByName[n.Name] = n
 	}
 
@@ -232,22 +224,11 @@ func status(args []string) error {
 		return false
 	}
 
-	self, _ := os.Hostname()
-	var infos []*containerInfo
-	falco, enforcing := false, false
-	for _, id := range ids {
-		ci, err := dc.inspect(ctx, id)
-		if err != nil {
-			continue
-		}
-		if self != "" && strings.HasPrefix(id, self) && ci.Config.Labels["com.docker.compose.oneoff"] == "True" {
-			continue // a one-off `docker compose run ... sentinel status` container
-		}
+	falco := false
+	for _, ci := range infos {
 		if strings.Contains(ci.Config.Image, "falcosecurity/falco") {
 			falco = true
 		}
-		enforcing = enforcing || isEnforcer(ci)
-		infos = append(infos, ci)
 	}
 
 	// network name -> members, for "can reach"
@@ -258,7 +239,7 @@ func status(args []string) error {
 		}
 	}
 
-	rep := StatusReport{Time: time.Now().UTC().Format(time.RFC3339), Host: hostname, Monitoring: map[string]string{
+	rep := StatusReport{Time: enf.Time, Host: hostname, Monitoring: map[string]string{
 		"sentinel_rules": "exec-into-container, runtime-hardening, container lifecycle",
 		"falco":          map[bool]string{true: "running (kernel-level detection on)", false: "not running (kernel-level detection off; enable with --profile falco)"}[falco],
 		"outputs":        outputsSummary(),
@@ -272,18 +253,15 @@ func status(args []string) error {
 		rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (services/*/policy.yaml)", len(policies))
 	}
 
-	var enf *EnforcerState
-	rep.Monitoring["enforcer"] = "not running (nothing outside a policy is blocked beyond the image hardening; enable with --profile enforce)"
-	if enforcing {
-		if enf = readEnforcerState(envOr("HARDBASE_STATE_DIR", "/run/hardbase")); enf == nil {
-			rep.Monitoring["enforcer"] = "starting or failed (docker compose logs enforcer)"
-		} else {
-			rep.Monitoring["enforcer"] = fmt.Sprintf("running; self-test: exec %s, file %s, network %s; hooks %s",
-				enf.Checks[kindExec], enf.Checks[kindFile], enf.Checks[kindNetwork], orDash(enf.Hooks, "network only"))
-			if len(enf.Missing) > 0 {
-				rep.Monitoring["enforcer"] += "; [WARN] " + strings.Join(enf.Missing, "; ")
-			}
-		}
+	if enf.Mode == modeObserve {
+		rep.Monitoring["enforcer"] = "observing only (nothing outside a policy is blocked beyond the image hardening; set ENFORCE=container or ENFORCE=host in .env)"
+	} else {
+		rep.Monitoring["enforcer"] = fmt.Sprintf("blocking, runs as %s; self-test: exec %s, file %s, network %s; hooks %s",
+			map[string]string{modeContainer: "a container", modeHost: "a host service"}[enf.Mode],
+			enf.Checks[kindExec], enf.Checks[kindFile], enf.Checks[kindNetwork], orDash(enf.Hooks, "network only"))
+	}
+	if len(enf.Missing) > 0 {
+		rep.Monitoring["enforcer"] += "; [WARN] " + strings.Join(enf.Missing, "; ")
 	}
 
 	rep.Monitoring["host"] = hostSummary(readHostBundle(envOr("HARDBASE_POLICY_DIR", "/etc/hardbase/policies")))
@@ -369,7 +347,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	}
 	u := ci.Config.User
 	enforcer := isEnforcer(ci) // root and the host PID namespace are what it is for
-	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)")+map[bool]string{true: " (expected: loads the kernel checks)"}[enforcer])
+	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)")+map[bool]string{true: " (expected: reads the Docker socket)"}[enforcer])
 	add(hc.ReadonlyRootfs, "read-only root filesystem", "")
 	dropAll := false
 	for _, c := range hc.CapDrop {
@@ -400,14 +378,14 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 		}
 	}
 	sort.Strings(hostNS)
-	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ",")+map[bool]string{true: "pid is expected here"}[enforcer])
+	add(len(hostNS) == 0, "no host namespaces", strings.Join(hostNS, ",")+map[bool]string{true: "pid is expected here"}[enforcer && hc.PidMode == "host"])
 	sockDetail := "not mounted"
 	for _, m := range ci.Mounts {
 		if strings.HasSuffix(m.Source, "docker.sock") {
 			sockDetail = "mounted (" + m.Source + ")"
 		}
 	}
-	add(sockDetail == "not mounted", "Docker socket", sockDetail)
+	add(sockDetail == "not mounted" || enforcer, "Docker socket", sockDetail+map[bool]string{true: "; expected: the enforcer reads Docker for sentinel"}[enforcer && sockDetail != "not mounted"])
 	add(seccomp != "unconfined", "seccomp", seccomp)
 	st.Hardening = append(st.Hardening, Check{"info", "AppArmor", apparmor})
 	lim := []string{}
@@ -643,7 +621,7 @@ func printReport(r StatusReport) {
 			}
 			state := "in force"
 			if len(off) == 3 {
-				state = "NOT in force: enforcer not running or container not covered"
+				state = "NOT in force: enforcer only observes, or container not covered"
 			} else if len(off) > 0 {
 				state = "in force except " + strings.Join(off, ", ") + ": the check does not work on this kernel"
 			}

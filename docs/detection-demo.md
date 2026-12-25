@@ -57,7 +57,7 @@ persisted, nothing executed.
 
 There are two monitoring layers, and it matters which one sees which step:
 
-- **sentinel** reads the **Docker event stream** (through the read-only socket proxy). It sees
+- **sentinel** reads the **Docker event stream** (through the enforcer). It sees
   operations on the Docker API — `docker exec`, `docker run` — but **not** what happens inside a
   running process.
 - **Falco** reads the **kernel syscall stream**. It is the only layer that sees the

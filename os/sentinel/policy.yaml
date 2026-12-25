@@ -8,13 +8,11 @@ writable:
   - /etc/hardbase/policies  # `policy compile` (one-shot)
 network:
   listen:
-    - 2801/tcp            # Falco alerts
+    - 2801/tcp            # reports of the enforcer, Falco alerts
     - 5514/udp            # test receiver only (`receive`, profile test)
     - 5514/tcp
     - 8088/tcp
   connect:
-    - service: docker-proxy
-      ports: [2375/tcp]
     - note: syslog / SIEM on a private network (SYSLOG_ADDR, WEBHOOK_URL)
       ports: [514/udp, 514/tcp, 601/tcp, 6514/tcp, 443/tcp, 8088/tcp, 5514/udp, 5514/tcp]
   egress:

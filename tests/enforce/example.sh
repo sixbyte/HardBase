@@ -4,7 +4,8 @@
 #   make test-enforce
 set -euo pipefail
 cd "$(dirname "$0")/../../examples/full-stack"
-C="docker compose --progress quiet --profile enforce"
+export ENFORCE=container
+C="docker compose --progress quiet"
 report() { # what the enforcer saw, before everything is removed
   [ $? -eq 0 ] || $C logs --no-log-prefix sentinel | grep -E 'policy_violation|enforcer' | cut -c1-900 | head -40
 }

@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
 # Enforcement test: runs a program that leaves its policy under three settings (block, allow,
 # block without notification) and checks what the kernel did and what the SIEM received.
-#   make test-enforce      (needs a kernel where the enforcer's self-test passes)
+#   make test-enforce        ENFORCE=container (default)
+#   make test-enforce-host   ENFORCE=host: installs the systemd service, tests it, removes it
+# Needs a kernel where the enforcer's self-test passes.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 export COMPOSE_PROJECT_NAME=hardbase-enforce-test
 export SYSLOG_ADDR=tcp://log-receiver:5514 WEBHOOK_URL=http://log-receiver:8088/ingest
-C="docker compose --progress quiet -f compose.yaml -f tests/enforce/compose.yaml --profile test --profile enforce"
-trap '$C down -v --remove-orphans >/dev/null 2>&1' EXIT
+C="docker compose --progress quiet -f compose.yaml -f tests/enforce/compose.yaml --profile test"
+export ENFORCE=${ENFORCE:-container}
+install=os/sentinel/enforcer/install.sh
+cleanup() {
+  [ "$ENFORCE" != host ] || sudo $install uninstall >/dev/null
+  $C down -v --remove-orphans >/dev/null 2>&1
+}
+trap cleanup EXIT
+enforcer_log() {
+  if [ "$ENFORCE" = host ]; then sudo journalctl -u hardbase-enforcer -o cat --no-pager; else $C logs --no-log-prefix enforcer; fi
+}
 
 [ -n "${NO_BUILD:-}" ] || $C build
-$C up -d --no-build policy docker-proxy log-receiver sentinel enforcer
+$C up -d --no-build policy log-receiver sentinel enforcer
+if [ "$ENFORCE" = host ]; then
+  [ -z "$($C ps -q enforcer)" ] || { echo "FAIL: ENFORCE=host still starts the container"; exit 1; }
+  sudo --preserve-env=ENFORCE,ENFORCE_HOOKS,COMPOSE_PROJECT_NAME,REGISTRY,TAG $install
+fi
 for _ in $(seq 60); do
-  state=$($C logs --no-log-prefix enforcer | grep -E 'agent.enforcer_(start|degraded|failed)' || true)
+  state=$(enforcer_log | grep -E 'agent.enforcer_(start|degraded|failed)' || true)
   [ -z "$state" ] || break
   sleep 1
 done
-echo "enforcer: $(grep -oE '"(check_[a-z]+|hooks|missing|error)":"[^"]*"' <<<"$state" | tr '\n' ' ')"
+echo "enforcer ($ENFORCE): $(grep -oE '"(check_[a-z]+|hooks|missing|error)":"[^"]*"' <<<"$state" | tr '\n' ' ')"
 
 fail=0
 ok()  { printf '  OK    %s\n' "$1"; }
@@ -61,5 +76,5 @@ grep -qE 'exec-listed|/app/probe noop|"path":"/proc/' <<<"$received" && bad "a p
 
 echo "==> Sample event"
 { grep -F '[webhook]' <<<"$received" || true; } | head -1 | cut -c1-700 || true
-[ "$fail" -eq 0 ] || { echo "==> Enforcer log"; $C logs --no-log-prefix --timestamps enforcer | cut -c1-400 | tail -40; echo "Enforcement test: FAILED"; exit 1; }
+[ "$fail" -eq 0 ] || { echo "==> Enforcer log"; enforcer_log | cut -c1-400 | tail -40; echo "Enforcement test: FAILED"; exit 1; }
 echo "Enforcement test: all passed"

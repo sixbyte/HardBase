@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging test-enforce test-unit bpf bpf-check status example-status policy policy-check
+.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging test-enforce test-enforce-host test-unit bpf bpf-check enforcer-install enforcer-uninstall status example-status policy policy-check
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -38,8 +38,10 @@ test-logging:     ## Check that start/stop and detection logs reach syslog and t
 	$(EXAMPLE)/test-logging.sh
 
 test-enforce:     ## Check that the enforcer blocks, allows and notifies as policy.yaml says (needs eBPF)
-	tests/enforce/run.sh
+	ENFORCE=container tests/enforce/run.sh
 	tests/enforce/example.sh
+test-enforce-host: ## The same with the enforcer as a host service (needs systemd and sudo; installs, then removes it)
+	NO_BUILD=1 ENFORCE=host tests/enforce/run.sh
 
 test-unit:        ## Unit tests of sentinel
 	docker run --rm -v "$(CURDIR)/os/sentinel/src":/src:ro -w /src golang:1.27-trixie go test ./...
@@ -50,6 +52,11 @@ bpf:              ## Rebuild the kernel checks after editing os/sentinel/bpf/enf
 	docker run --rm -v "$(CURDIR)/os/sentinel":/s $(BPF_BUILDER) sh /s/bpf/build.sh /s/src/enforce.o
 bpf-check:        ## Fail if the committed kernel checks do not match their source
 	docker run --rm -v "$(CURDIR)/os/sentinel":/s:ro $(BPF_BUILDER) sh -c 'sh /s/bpf/build.sh /tmp/new.o && cmp /tmp/new.o /s/src/enforce.o && echo "enforce.o matches its source"'
+
+enforcer-install: ## ENFORCE=host: install or update the enforcer as a systemd service (run with sudo)
+	os/sentinel/enforcer/install.sh
+enforcer-uninstall: ## Remove the systemd service again (run with sudo)
+	os/sentinel/enforcer/install.sh uninstall
 
 status:           ## Show the security status of every running container (top-level stack)
 	docker compose exec sentinel /app/sentinel status $(ARGS)

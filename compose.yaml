@@ -2,8 +2,9 @@
 #
 #   docker compose up -d
 #
-# builds the minimal OS images and starts the security monitor (sentinel), which
-# writes container start/stop logs and detections to stdout / syslog / a SIEM webhook.
+# builds the minimal OS images and starts the security monitoring: the enforcer watches the
+# containers (and blocks what their policy does not allow, see ENFORCE below), sentinel writes
+# start/stop logs and detections to stdout / syslog / a SIEM webhook.
 #
 # Applications: uncomment the blocks in the "Applications" section below (and the matching
 # lines under `networks:` / `volumes:` at the end) to build nginx, PostgreSQL, Redis, or a
@@ -49,29 +50,6 @@ services:
     scale: 0
 
   # ---- Security monitoring ----
-  # sentinel never talks to the Docker socket directly: this proxy only lets
-  # GET requests for events and containers through.
-  docker-proxy:
-    image: tecnativa/docker-socket-proxy:v0.4.1
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    tmpfs:
-      - /run:rw,noexec,nosuid,nodev
-      - /tmp:rw,noexec,nosuid,nodev
-    environment:
-      EVENTS: 1
-      CONTAINERS: 1
-      PING: 1
-      VERSION: 1
-      NETWORKS: 1
-      POST: 0
-      DISABLE_IPV6: 1   # listen on the internal IPv4 network only
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [monitor]
-    restart: unless-stopped
-
   # Compiles every policy.yaml (services/*/, os/sentinel/) and policies/host.yaml into Falco rules and the bundle
   # shown by `make status`. Runs once on `up`; after editing a policy run `make policy`.
   policy:
@@ -98,7 +76,6 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=16m
     environment:
-      DOCKER_HOST: tcp://docker-proxy:2375
       SENTINEL_HOST: ${SENTINEL_HOST:-}
       # Destinations (empty = stdout only), e.g. udp://10.0.0.5:514, tcp://siem:514, tls://siem:6514
       SYSLOG_ADDR: ${SYSLOG_ADDR:-}
@@ -115,11 +92,9 @@ services:
     cpus: 0.5
     volumes:
       - policy:/etc/hardbase/policies:ro
-      - enforcer-state:/run/hardbase:ro
     networks: [monitor, egress]
     depends_on:
       policy: { condition: service_completed_successfully }
-      docker-proxy: { condition: service_started }
       log-receiver: { condition: service_started, required: false }
 
   # Kernel-level detection (optional): `docker compose --profile falco up -d`
@@ -141,36 +116,27 @@ services:
     depends_on: [sentinel]
     restart: unless-stopped
 
-  # Blocking (optional): `docker compose --profile enforce up -d`
-  # Refuses what policy.yaml does not allow (programs, file writes, connections) as `on_violation`
-  # says, and reports it through sentinel. Loads eBPF checks into the kernel, so it runs as root
-  # with the capabilities below, but not privileged. Same image as sentinel; opens no port.
+  # The only container that reads Docker: reports container start/stop, exec and settings to
+  # sentinel. With ENFORCE=container (in .env) it also blocks what policy.yaml does not allow; with
+  # ENFORCE=host a systemd service does both and this container does not run.
+  # What each setting adds is in os/sentinel/enforcer/. Same image as sentinel; accepts no connection.
   enforcer:
     <<: *hardening
-    profiles: [enforce]
+    extends: { file: "./os/sentinel/enforcer/${ENFORCE:-off}.yaml", service: enforcer }
     image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
-    command: ["enforce"]
-    user: "0:0"
-    cap_add: [BPF, PERFMON, NET_ADMIN, SYS_PTRACE]   # load and attach the checks; look into containers
-    labels:
-      hardbase.allow-caps: "BPF,PERFMON,NET_ADMIN,SYS_PTRACE"
-    security_opt:
-      - no-new-privileges:true
-      - apparmor=unconfined        # Docker's default profile denies /sys/fs/bpf and /proc/<pid>/root
-    pid: host
-    cgroup: host
+    user: "0:0"   # the Docker socket belongs to root
     environment:
-      DOCKER_HOST: tcp://docker-proxy:2375
       HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/secureos/}
       ENFORCE_HOOKS: ${ENFORCE_HOOKS:-auto}   # auto | lsm | fmod_ret
     mem_limit: 128m
     cpus: 0.5
+    tmpfs:
+      - /run/hardbase:rw,noexec,nosuid,nodev,size=1m   # used by the self-test
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
       - policy:/etc/hardbase/policies:ro
-      - enforcer-state:/run/hardbase
-      - /sys/fs/bpf:/sys/fs/bpf                       # keeps the checks in force if this container crashes
-      - /sys/kernel/security:/sys/kernel/security:ro  # which kernel security modules are active
-    networks: [monitor, egress]   # egress: resolves the host names in network.egress
+    networks:
+      monitor: {}
     depends_on:
       policy: { condition: service_completed_successfully }
       sentinel: { condition: service_started }
@@ -316,7 +282,7 @@ services:
 
 networks:
   monitor:
-    internal: true   # docker-proxy is unreachable from outside
+    internal: true   # enforcer, Falco -> sentinel
   egress: {}         # sentinel -> syslog / SIEM
   # frontend: {}                 # nginx, web
   # backend:                     # web, db, redis
@@ -324,7 +290,6 @@ networks:
 
 volumes:
   policy: {}                     # compiled service policies
-  enforcer-state: {}             # which checks work, for `make status`
   # db-data: {}                  # uncomment together with db / redis
   # db-secrets: {}
   # redis-data: {}

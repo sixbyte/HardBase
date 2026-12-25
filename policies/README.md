@@ -72,7 +72,8 @@ Check your policies with `make policy-check`. After editing one on a running sys
 Every violation is logged, whatever the settings. Blocking is done by the enforcer:
 
 ```sh
-docker compose --profile enforce up -d
+echo ENFORCE=container >> .env    # or ENFORCE=host, see below
+docker compose up -d
 ```
 
 The enforcer puts the policy of every running HardBase container into eBPF checks that decide inside the kernel, before the action takes effect. That is what contains a compromised server process: it is a permitted program, but starting another one, dropping a file or calling out from it is still checked. The compromise itself is not detected, and neither is anything the policy permits.
@@ -95,11 +96,18 @@ Details:
 - **Other socket types** (ICMP, SCTP, raw) cannot be described in a policy and count as `network` violations.
 - **Repeats**: an identical violation is sent once a minute per container, with a count of the rest (`detection.policy_repeated`).
 - **Changes** to a policy take effect within 30 seconds of `make policy`. The first moments of a container (until the enforcer has seen its start event) are not covered; the image hardening is.
-- **If the enforcer crashes**, the checks stay in force for running containers. Stopping it (`docker compose stop enforcer`) removes them and is reported.
+- **If the enforcer crashes**, the checks stay in force for running containers. Stopping it (`docker compose stop enforcer`, or `systemctl stop hardbase-enforcer`) removes them and is reported. If it falls silent for any reason, sentinel reports `agent.enforcer_silent` after 90 seconds.
+- **If the kernel refuses the checks**, the enforcer reports `agent.enforcer_failed` and keeps monitoring without blocking.
 
 Requirements: cgroup v2 and a kernel with BTF, 5.15 or newer. The BPF LSM is used when it is active (`bpf` in `/sys/kernel/security/lsm`); otherwise the same checks attach with `fmod_ret`, so no boot parameter is needed. On start the enforcer tries one forbidden action of each kind and reports the result (`agent.enforcer_start`, or `agent.enforcer_degraded` when a check does not work); `make status` shows it.
 
-The enforcer runs as root with four capabilities (`BPF`, `PERFMON`, `NET_ADMIN`, `SYS_PTRACE`), the host's PID namespace and no AppArmor profile, and accepts no connections.
+The enforcer runs as root with four capabilities (`BPF`, `PERFMON`, `NET_ADMIN`, `SYS_PTRACE`), the Docker socket, the host's PID namespace and no AppArmor profile, and accepts no connections. Whoever takes it over controls the host, as with any program that holds the Docker socket. With `ENFORCE=off` it has the Docker socket but none of the capabilities.
+
+With `ENFORCE=host` it runs as the systemd service `hardbase-enforcer`:
+
+- `sudo make enforcer-install` copies the program out of the running sentinel image, so both always match, and writes `/usr/local/sbin/hardbase-enforcer`, `/etc/hardbase/enforcer.env` and the unit. For a stack in another directory: `sudo os/sentinel/enforcer/install.sh -C <directory>`. One service covers one compose project.
+- It finds sentinel and the compiled policies through Docker and keeps a copy of the policies in `/var/lib/hardbase`, so they apply after a reboot before sentinel is up.
+- It needs systemd and a Docker Engine that runs as root on the same host (not rootless Docker, not Docker Desktop).
 
 A new service: start with `action: allow`, run it through its normal work, add what is legitimate to the policy, then remove the `allow` lines.
 
@@ -113,7 +121,7 @@ A new service: start with `action: allow`, run it through its normal work, add w
 
 ### How each part is enforced and detected
 
-With the `enforce` profile, everything outside the policy is also refused by the kernel (see above). The table lists what applies without it.
+With `ENFORCE=container` or `host`, everything outside the policy is also refused by the kernel (see above). The table lists what applies without it.
 
 | Policy field | Enforced by | Detected by (Falco rule) | Severity |
 | --- | --- | --- | --- |

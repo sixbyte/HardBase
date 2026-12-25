@@ -41,7 +41,9 @@ jobs:
       - run: make example-clean
       - run: make test-enforce
       # The fallback for kernels that were not booted with the BPF LSM (e.g. Ubuntu defaults)
-      - run: ENFORCE_HOOKS=fmod_ret NO_BUILD=1 tests/enforce/run.sh
+      - run: ENFORCE=container ENFORCE_HOOKS=fmod_ret NO_BUILD=1 tests/enforce/run.sh
+      # The enforcer as a systemd service on the host
+      - run: make test-enforce-host
       - if: always()
         run: (cd examples/full-stack && docker compose --profile test logs --no-color | tail -200); make example-clean
 
