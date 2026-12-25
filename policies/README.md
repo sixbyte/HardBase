@@ -31,7 +31,7 @@ flowchart LR
 ### Format
 
 ```yaml
-image: nginx                 # last part of the image name: hardbase/nginx, ghcr.io/<owner>/secureos/nginx
+image: nginx                 # last part of the image name: hardbase/nginx, ghcr.io/<owner>/hardbase/nginx
 description: Reverse proxy   # optional
 executables:                 # every executable in the image; shell globs allowed
   - /usr/sbin/nginx

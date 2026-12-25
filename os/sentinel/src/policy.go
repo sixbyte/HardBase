@@ -25,7 +25,7 @@ import (
 // Policy is one services/<name>/policy.yaml.
 type Policy struct {
 	// Image is the last path element of the image repository: "nginx" matches
-	// hardbase/nginx and ghcr.io/<owner>/secureos/nginx.
+	// hardbase/nginx and ghcr.io/<owner>/hardbase/nginx.
 	Image       string   `yaml:"image" json:"image"`
 	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
 	Executables []string `yaml:"executables" json:"executables"`
@@ -303,7 +303,7 @@ func generateFalco(ps []*Policy) string {
 		fields := "container.id=%container.id container.name=%container.name container.image.repository=%container.image.repository"
 		w("\n# ---- %s (%s) ----\n", p.Image, p.Source)
 		w("- macro: %s\n  condition: hardbase_container and (container.image.repository = %s or container.image.repository endswith %s or container.image.repository endswith %s)\n",
-			m, q("hardbase/"+p.Image), q("/hardbase/"+p.Image), q("/"+registryPath+"/"+p.Image))
+			m, q("hardbase/"+p.Image), q("/hardbase/"+p.Image), q("/"+formerRegistryPath+"/"+p.Image))
 
 		w("\n- rule: HardBase %s Unexpected Process\n", p.Image)
 		w("  desc: A process outside executables in %s\n", p.Source)
@@ -374,9 +374,28 @@ func filterProto(ports []string, proto string) []string {
 
 // ---- command ----
 
-// registryPath is the namespace CI publishes to (ghcr.io/<owner>/secureos, the former project name).
-// Keep it in sync with REGISTRY in .github/workflows/ and hardbase_container in hardbase_rules.yaml.
-const registryPath = "secureos"
+// CI publishes to ghcr.io/<owner>/hardbase. Until December 2026 it was <owner>/secureos, the former
+// project name; hosts still running those images must stay monitored.
+// Keep both in sync with REGISTRY in .github/workflows/ and hardbase_container in hardbase_rules.yaml.
+const (
+	registryPath       = "hardbase"
+	formerRegistryPath = "secureos"
+)
+
+// managedImage reports whether an image is HardBase-managed: its name starts with one of prefixes
+// (HARDBASE_IMAGE_PREFIXES), or it comes from a path CI publishes to, in any registry. The second
+// part does not depend on settings, so a host with an outdated compose.yaml cannot silently lose
+// monitoring and blocking. It matches the same names as hardbase_container in hardbase_rules.yaml.
+func managedImage(prefixes []string, image string) bool {
+	for _, p := range prefixes {
+		if p != "" && strings.HasPrefix(image, p) {
+			return true
+		}
+	}
+	return strings.HasPrefix(image, registryPath+"/") ||
+		strings.Contains(image, "/"+registryPath+"/") ||
+		strings.Contains(image, "/"+formerRegistryPath+"/")
+}
 
 const policyBundle = "policies.json"
 const falcoRulesFile = "hardbase_policy_rules.yaml"
@@ -463,7 +482,7 @@ func readPolicyBundle(dir string) map[string]*Policy {
 	return m
 }
 
-// policyFor finds the policy of an image like ghcr.io/x/secureos/nginx:tag.
+// policyFor finds the policy of an image like ghcr.io/x/hardbase/nginx:tag.
 func policyFor(m map[string]*Policy, image string) *Policy {
 	if m == nil {
 		return nil

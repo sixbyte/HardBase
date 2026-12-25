@@ -36,7 +36,7 @@ make status                           # every check of sentinel should be [ OK ]
 | `WEBHOOK_URL`, `WEBHOOK_AUTH`, `WEBHOOK_FORMAT` | SIEM HTTP ingestion (`raw` or `splunk-hec`) |
 | `ENFORCE` | `off` (default): monitor only. `container`: also block what policy.yaml does not allow (cgroup v2, kernel 5.15+ with BTF). `host`: the same as a systemd service; after `docker compose up -d` run `sudo make enforcer-install`, and again after every image update |
 | `MIN_SEVERITY` | `info` (default) ... `critical` |
-| `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/secureos`, a git SHA) |
+| `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/hardbase`, a git SHA) |
 | `APT_UPGRADE=0`, `BUILDER_IMAGE=golang:1.27-trixie` | Only when the build cannot reach deb.debian.org (or apt.postgresql.org for PostgreSQL) |
 
 Production hosts do not build: set `REGISTRY` and `TAG`, then `docker compose pull && docker compose up -d --no-build`.

@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  REGISTRY: ghcr.io/${{ github.repository_owner }}/secureos
+  REGISTRY: ghcr.io/${{ github.repository_owner }}/hardbase
 
 jobs:
   # PR: build with `docker compose` exactly as users do (incl. hardening check) -> scan -> smoke test. No push.

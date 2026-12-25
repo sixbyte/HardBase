@@ -296,21 +296,21 @@ flowchart LR
 本番ホストの手順：
 
 1. **開発環境でビルドして確認する。** `docker compose up -d --build` の後、`make status`（全項目が `OK`）と `make test-logging` を確認します。
-2. **main へマージする。** CI がキャッシュなしで再ビルドし、硬化チェックとスキャンを再実行してから、署名付きのマルチアーキテクチャイメージを `ghcr.io/<owner>/secureos/<image>:<git sha>` と `:latest` に公開します。
+2. **main へマージする。** CI がキャッシュなしで再ビルドし、硬化チェックとスキャンを再実行してから、署名付きのマルチアーキテクチャイメージを `ghcr.io/<owner>/hardbase/<image>:<git sha>` と `:latest` に公開します。
 3. **本番ホストをレジストリに向け、バージョンを固定する。** `compose.yaml` と同じ場所の `.env` に書きます。
    ```sh
-   REGISTRY=ghcr.io/<owner>/secureos
+   REGISTRY=ghcr.io/<owner>/hardbase
    TAG=<git sha>                 # 本番では latest を使わず固定する
    SYSLOG_ADDR=tls://siem.example.com:6514
    MIN_SEVERITY=low
    ```
 4. **（任意）展開前に署名を検証する。**
    ```sh
-   cosign verify ghcr.io/<owner>/secureos/nginx:<git sha> \
+   cosign verify ghcr.io/<owner>/hardbase/nginx:<git sha> \
      --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/images.yml@.*' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
-   `<repo>` は、イメージをビルドした時点の GitHub リポジトリ名です。レジストリのパスは、旧プロジェクト名の `secureos` のままです。
+   `<repo>` は、イメージをビルドした時点の GitHub リポジトリ名です。
 5. **ビルドせずに展開する。** 本番ホストにはソースのビルドもコンパイラも apt への接続も不要です。
    ```sh
    docker compose pull
@@ -318,6 +318,8 @@ flowchart LR
    ```
 6. **確認する。** `make status` で稼働中の全コンテナの硬化・ネットワーク・ファイルのルールを確認し、`docker compose run --rm --no-deps sentinel test-event` で SIEM にイベントが届くことを確かめます。
 7. **更新を続ける。** 週次の再ビルドと毎日のスキャンで新しいイメージが公開されます。`TAG` を更新して手順5を繰り返します。
+
+**`ghcr.io/<owner>/secureos` からの移行。** 2026年12月まではこの場所にイメージを公開していました。それより新しいバージョンは `ghcr.io/<owner>/hardbase` にだけあります。各ホストでリポジトリを更新し（`git pull`）、`.env` の `REGISTRY` と `TAG` を同時に変えてから、手順5を繰り返します。`TAG` だけを変えた場合は `docker compose pull` が失敗し、稼働中のコンテナはそのまま動き続けます。`ENFORCE=host` の場合は、`sudo make enforcer-install` も実行してください。古い enforcer は新しいイメージ名を認識せず、遮断できないためです。旧イメージで動いているコンテナも、引き続き監視と遮断の対象です。
 
 ## サービスポリシー：各サービスに許可すること
 

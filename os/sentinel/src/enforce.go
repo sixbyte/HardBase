@@ -373,12 +373,7 @@ func parentPid(pid int) int {
 }
 
 func (e *Enforcer) managed(image string) bool {
-	for _, p := range e.prefixes {
-		if p != "" && strings.HasPrefix(image, p) {
-			return true
-		}
-	}
-	return false
+	return managedImage(e.prefixes, image)
 }
 
 // refreshNames looks up every egress host of every policy, not only the running ones, so that a

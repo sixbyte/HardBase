@@ -215,14 +215,6 @@ func status(args []string) error {
 	}
 
 	prefixes := strings.Split(envOr("HARDBASE_IMAGE_PREFIXES", "hardbase/"), ",")
-	managed := func(img string) bool {
-		for _, p := range prefixes {
-			if p != "" && strings.HasPrefix(img, p) {
-				return true
-			}
-		}
-		return false
-	}
 
 	falco := false
 	for _, ci := range infos {
@@ -269,7 +261,7 @@ func status(args []string) error {
 		if len(filter) > 0 && !matchesAny(ci, filter) {
 			continue
 		}
-		rep.Containers = append(rep.Containers, buildStatus(ci, name, managed(ci.Config.Image), falco, netByName, members, policyFor(policies, ci.Config.Image), enf))
+		rep.Containers = append(rep.Containers, buildStatus(ci, name, managedImage(prefixes, ci.Config.Image), falco, netByName, members, policyFor(policies, ci.Config.Image), enf))
 	}
 	sort.Slice(rep.Containers, func(i, j int) bool {
 		a, b := rep.Containers[i], rep.Containers[j]
