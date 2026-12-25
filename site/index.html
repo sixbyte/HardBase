@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HardBase</title>
+<meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
+<meta name="description" content="A minimal, hardened base OS for your own microservices in containers, with monitoring that reports to your SIEM. Includes nginx, PostgreSQL and Redis samples.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://sixbyte.github.io/HardBase/">
+<link rel="alternate" hreflang="en" href="https://sixbyte.github.io/HardBase/">
+<link rel="alternate" hreflang="ja" href="https://sixbyte.github.io/HardBase/ja/">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html" aria-current="page">HardBase</a>
+  <a href="manual.html">Manual</a>
+  <a class="gh" href="https://github.com/sixbyte/HardBase">GitHub</a>
+  <a href="ja/index.html" lang="ja" hreflang="ja">日本語</a>
+</header>
+<main id="main">
+
+<section class="band hero"><div>
+  <div class="lead">
+    <h1>Containers with nothing for an attacker to use.</h1>
+    <p>HardBase is a minimal base OS for your own microservices, without a shell or a package manager. It watches every container, and can block whatever a service has no reason to do. nginx, PostgreSQL and Redis come as ready-made samples.</p>
+    <div class="row"><a class="btn" href="manual.html">Read the manual</a><a class="btn line" href="#try">Try to break in</a></div>
+  </div>
+  <div class="field">
+    <div class="read"><b id="num">1</b><span id="numtext">executable file in <code>hardbase/nginx</code></span></div>
+    <div id="cells" class="off" role="img" aria-label="450 squares, one for each executable file in the official nginx image. Only one of them, nginx itself, is left in the HardBase image."></div>
+    <div class="row"><div class="seg" id="imgs" role="group" aria-label="Image"><button type="button" aria-pressed="false">Official nginx</button><button type="button" aria-pressed="true">HardBase nginx</button></div></div>
+    <p class="small">Each square is a real file with the execute permission. Point at one to see its path.</p>
+  </div>
+</div></section>
+
+<section class="band deep" id="own">
+  <div class="head"><h2>A base OS for the microservices you build</h2><p>Put your own service on a minimal OS image and give it a short policy. It then gets the hardening checks and monitoring shown on this page.</p></div>
+  <div class="stack">
+    <div class="mine"><b>Your microservice</b><span>Go, Rust, C, or any program with the libraries and runtime it needs</span></div>
+    <div class="samples"><p><b>Included as samples:</b> a Docker Compose setup you can run, copy from or delete</p><div><b>nginx</b><span>web server</span></div><div><b>Go web app</b><span>replace it with yours</span></div><div><b>PostgreSQL</b><span>database</span></div><div><b>Redis</b><span>cache</span></div></div>
+    <div class="slab"><b>HardBase base OS</b><span><code>base-static</code>, about 1.5 MB, for static programs. <code>base-glibc</code>, about 24 MB, for everything else.</span></div>
+  </div>
+  <div class="row" style="margin-top:32px"><a class="btn" href="manual.html#own-app">Put your service on HardBase</a></div>
+</section>
+
+<section class="band bone" id="try">
+  <div class="head"><h2>Suppose nginx has been hacked. What can the attacker do next?</h2>
+  <p>HardBase does not fix bugs in your software. It limits what a hijacked process can do. Pick any result below to see what happened.</p></div>
+  <div class="sim" id="sim">
+    <div><table class="grid" id="grid"></table></div>
+    <div class="stage" aria-live="polite">
+      <div class="track" id="track"><div>Hijacked nginx</div><div>Image</div><div>Container settings</div><div>Kernel checks</div><div>Target</div><span id="dot"></span></div>
+      <div><p class="verdict" id="verdict"></p><p id="why"></p></div>
+      <pre class="term" id="term"></pre>
+      <div><h3>What you are told</h3><pre class="term" id="ev"></pre></div>
+    </div>
+  </div>
+  <p class="small">This is a replay, not a live attack. We ran a small test program inside <code>nginx:1.29-trixie</code> (default <code>docker run</code>, as the worker user) and inside <code>hardbase/nginx</code> on 25 December 2026. No real exploit was used. The blocking column follows the project’s enforcement test, which runs the same kinds of action in CI, and the messages follow the format the program writes. Addresses are examples.</p>
+</section>
+
+<section class="band" id="map-section">
+  <div class="head"><h2>How the parts fit together</h2>
+  <p>This is the sample setup from the repository. Your own services take the place of the web app. Follow one path at a time. The enforcer watches the containers.</p></div>
+  <div class="map">
+    <div><div class="seg" id="flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="attack">A blocked attack</button><button type="button" data-f="exec">An operator’s docker exec</button></div></div>
+    <div id="map"></div>
+    <ol class="steps" id="steps"></ol>
+  </div>
+</section>
+
+<section class="band bone" id="policy">
+  <div class="head"><h2>One short file says what each service may do</h2>
+  <p>You write <code>policy.yaml</code> next to the Dockerfile. The build, the kernel checks and the status report all read it. Pick an entry to see its effect.</p></div>
+  <div class="pol"><div class="yaml" id="pol"></div><dl class="uses" id="uses" aria-live="polite"></dl></div>
+  <div class="choice"><h3>You decide what happens outside the policy</h3>
+    <div class="pol"><div class="opts" id="opts"></div>
+    <div><div class="code"><pre id="out"></pre></div><p class="small" style="margin-top:14px">Add these lines to <code>policy.yaml</code>. Blocking needs <code>ENFORCE=container</code> or <code>ENFORCE=host</code>. Shells and writes that the image already prevents stay blocked with any choice.</p></div></div>
+  </div>
+</section>
+
+<section class="band orange">
+  <div class="head"><h2>Images 71 to 88% smaller</h2></div>
+  <div class="bars">
+    <div class="bar"><b>nginx</b><span style="--w:35.7%">240 MB official</span><span class="h" style="--w:4.3%">29 MB HardBase</span></div>
+    <div class="bar"><b>PostgreSQL 17</b><span style="--w:100%">672 MB official</span><span class="h" style="--w:17.1%">115 MB HardBase</span></div>
+    <div class="bar"><b>Redis 8</b><span style="--w:33.5%">225 MB official</span><span class="h" style="--w:9.6%">65 MB HardBase</span></div>
+  </div>
+  <p class="small">Unpacked size shown by <code>docker images</code> on amd64, 25 December 2026. Official images: <code>nginx:1.29-trixie</code>, <code>postgres:17-trixie</code>, <code>redis:8-trixie</code>.</p>
+</section>
+
+<section class="band bone">
+  <div class="head"><h2>What HardBase does not do</h2></div>
+  <div class="limits">
+    <div><h3>It does not stop the first bug</h3><p>A flaw in nginx or in your app can still be exploited. HardBase limits what follows.</p></div>
+    <div><h3>It does not judge permitted actions</h3><p>An attacker inside your web app can still do what the app may do, such as query its database.</p></div>
+    <div><h3>Blocking is off until you turn it on</h3><p>The default only monitors. With blocking on, a container’s first moments are covered by the image and its settings, not by the kernel checks.</p></div>
+    <div><h3>Data hidden in DNS lookups gets out</h3><p>Name lookups through Docker are always allowed, so DNS tunnelling is not detected.</p></div>
+  </div>
+  <p style="margin-top:36px"><a href="manual.html#limits">All limits, and what has not been tested yet</a></p>
+</section>
+
+<section class="band" id="start"><div class="start">
+  <div><h2>Try it on a Linux server</h2><p>You need Docker Engine 24 or newer with Compose 2.24.7 or newer. The first start builds the images, then a complete example answers on port 8080.</p><div class="row"><a class="btn" href="manual.html#install">Installation steps</a></div></div>
+  <div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase/examples/full-stack
+docker compose up -d
+curl http://127.0.0.1:8080/app/</pre></div>
+</div></section>
+</main>
+<footer class="foot"><div><p>HardBase is open source under the Apache License 2.0. The software inside the images keeps its own licenses.</p><a href="manual.html">Manual</a><a href="https://github.com/sixbyte/HardBase">Source code</a><a href="ja/index.html" lang="ja">日本語</a></div></footer>
+<script src="assets/executables.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

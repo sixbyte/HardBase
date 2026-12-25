@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HardBase</title>
+<meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black page with one orange accent.">
+<meta name="description" content="自作マイクロサービスのための、最小構成で堅牢なコンテナ用ベースOS。監視を備え、SIEMへ通知します。nginx・PostgreSQL・Redisのサンプル付き。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://sixbyte.github.io/HardBase/ja/">
+<link rel="alternate" hreflang="en" href="https://sixbyte.github.io/HardBase/">
+<link rel="alternate" hreflang="ja" href="https://sixbyte.github.io/HardBase/ja/">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+JP:wght@400..800&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="top">
+  <a class="brand" href="index.html" aria-current="page">HardBase</a>
+  <a href="manual.html">マニュアル</a>
+  <a class="gh" href="https://github.com/sixbyte/HardBase">GitHub</a>
+  <a href="../index.html" lang="en" hreflang="en">English</a>
+</header>
+<main id="main">
+
+<section class="band hero"><div>
+  <div class="lead">
+    <h1>攻撃者が使える道具を、残さないコンテナ。</h1>
+    <p>HardBaseは、自作マイクロサービスのための、シェルもパッケージマネージャもない最小構成のベースOSです。すべてのコンテナを監視し、サービスに必要のない動作を遮断することもできます。nginx・PostgreSQL・Redisの構成もサンプルとして付属します。</p>
+    <div class="row"><a class="btn" href="manual.html">マニュアルを読む</a><a class="btn line" href="#try">攻撃を試してみる</a></div>
+  </div>
+  <div class="field">
+    <div class="read"><b id="num">1</b><span id="numtext">個の実行ファイル<code>hardbase/nginx</code></span></div>
+    <div id="cells" class="off" role="img" aria-label="公式nginxイメージの実行ファイルを1つずつ表す450個のマス。HardBaseのイメージに残るのはnginx本体の1個だけ。"></div>
+    <div class="row"><div class="seg" id="imgs" role="group" aria-label="イメージ"><button type="button" aria-pressed="false">公式のnginx</button><button type="button" aria-pressed="true">HardBaseのnginx</button></div></div>
+    <p class="small">1マスが、実行権限の付いた実在のファイル1つです。マスを指すとパスを表示します。</p>
+  </div>
+</div></section>
+
+<section class="band deep" id="own">
+  <div class="head"><h2>自作マイクロサービスのベースOSとして使える</h2><p>自分で作ったサービスを最小構成のOSイメージに載せ、短いポリシーを添えるだけで、このページで紹介する堅牢化の検査と監視が働きます。</p></div>
+  <div class="stack">
+    <div class="mine"><b>あなたのマイクロサービス</b><span>Go、Rust、Cのほか、必要なライブラリや実行環境ごと載せたプログラム</span></div>
+    <div class="samples"><p><b>サンプルとして付属：</b> そのまま動かせるDocker Compose構成。流用も削除も自由です</p><div><b>nginx</b><span>Webサーバ</span></div><div><b>Goのアプリ</b><span>差し替え可能</span></div><div><b>PostgreSQL</b><span>データベース</span></div><div><b>Redis</b><span>キャッシュ</span></div></div>
+    <div class="slab"><b>HardBaseのベースOS</b><span>静的なプログラムには<code>base-static</code>（約1.5 MB）、それ以外には<code>base-glibc</code>（約24 MB）</span></div>
+  </div>
+  <div class="row" style="margin-top:32px"><a class="btn" href="manual.html#own-app">自作サービスを載せる手順</a></div>
+</section>
+
+<section class="band bone" id="try">
+  <div class="head"><h2>nginxが乗っ取られたら、攻撃者は次に何ができるか</h2>
+  <p>HardBaseは、ソフトウェアのバグを直すものではありません。乗っ取られたプロセスにできることを制限します。表の結果を選ぶと、何が起きたかを表示します。</p></div>
+  <div class="sim" id="sim">
+    <div><table class="grid" id="grid"></table></div>
+    <div class="stage" aria-live="polite">
+      <div class="track" id="track"><div>乗っ取られたnginx</div><div>イメージ</div><div>コンテナ設定</div><div>カーネルの検査</div><div>標的</div><span id="dot"></span></div>
+      <div><p class="verdict" id="verdict"></p><p id="why"></p></div>
+      <pre class="term" id="term"></pre>
+      <div><h3>通知される内容</h3><pre class="term" id="ev"></pre></div>
+    </div>
+  </div>
+  <p class="small">これは再現で、実際の攻撃ではありません。2026年12月25日に、小さな検証用プログラムを<code>nginx:1.29-trixie</code>（<code>docker run</code>の既定の設定、workerのユーザー）と<code>hardbase/nginx</code>の中で動かした結果です。本物のエクスプロイトは使っていません。「HardBase＋遮断」の列は、同じ種類の動作をCIで確かめている遮断テストに基づきます。通知の文面は、プログラムが出力する形式に沿っています。アドレスは例です。</p>
+</section>
+
+<section class="band" id="map-section">
+  <div class="head"><h2>全体の構成</h2>
+  <p>リポジトリに付属するサンプルの構成です。Webアプリの位置に、自作のサービスを置けます。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
+  <div class="map">
+    <div><div class="seg" id="flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="attack">遮断された攻撃</button><button type="button" data-f="exec">docker execの実行</button></div></div>
+    <div id="map"></div>
+    <ol class="steps" id="steps"></ol>
+  </div>
+</section>
+
+<section class="band bone" id="policy">
+  <div class="head"><h2>サービスに許可することを、短いファイル1つに書く</h2>
+  <p><code>policy.yaml</code>をDockerfileの隣に置きます。ビルド、カーネルの検査、状態の表示が、すべてこのファイルに従います。項目を選ぶと、その効果を表示します。</p></div>
+  <div class="pol"><div class="yaml" id="pol"></div><dl class="uses" id="uses" aria-live="polite"></dl></div>
+  <div class="choice"><h3>ポリシー外の動作への対応を選ぶ</h3>
+    <div class="pol"><div class="opts" id="opts"></div>
+    <div><div class="code"><pre id="out"></pre></div><p class="small" style="margin-top:14px">この内容を<code>policy.yaml</code>に追加します。遮断には<code>ENFORCE=container</code>または<code>ENFORCE=host</code>が必要です。シェルの起動など、イメージがすでに防いでいる動作は、どの設定でも防がれます。</p></div></div>
+  </div>
+</section>
+
+<section class="band orange">
+  <div class="head"><h2>イメージのサイズは71〜88%減</h2></div>
+  <div class="bars">
+    <div class="bar"><b>nginx</b><span style="--w:35.7%">公式 240 MB</span><span class="h" style="--w:4.3%">HardBase 29 MB</span></div>
+    <div class="bar"><b>PostgreSQL 17</b><span style="--w:100%">公式 672 MB</span><span class="h" style="--w:17.1%">HardBase 115 MB</span></div>
+    <div class="bar"><b>Redis 8</b><span style="--w:33.5%">公式 225 MB</span><span class="h" style="--w:9.6%">HardBase 65 MB</span></div>
+  </div>
+  <p class="small">2026年12月25日に、amd64環境の<code>docker images</code>で確認した展開後のサイズです。公式イメージは<code>nginx:1.29-trixie</code>、<code>postgres:17-trixie</code>、<code>redis:8-trixie</code>です。</p>
+</section>
+
+<section class="band bone">
+  <div class="head"><h2>HardBaseにできないこと</h2></div>
+  <div class="limits">
+    <div><h3>最初の侵入は防げません</h3><p>nginxやアプリの脆弱性は、HardBase上でも悪用される可能性があります。制限するのは、その後の行動です。</p></div>
+    <div><h3>許可した動作の善悪は判断しません</h3><p>Webアプリに侵入した攻撃者は、データベースへの問い合わせなど、アプリに許可された操作を行えます。</p></div>
+    <div><h3>遮断は、有効にするまで働きません</h3><p>既定では監視だけを行います。有効にしても、コンテナの起動直後はカーネルの検査が間に合わず、イメージとコンテナ設定だけで守ります。</p></div>
+    <div><h3>DNSに隠したデータの流出は検知しません</h3><p>Docker経由の名前解決は常に許可するため、DNSトンネリングは見つけられません。</p></div>
+  </div>
+  <p style="margin-top:36px"><a href="manual.html#limits">制限と未検証の環境の一覧</a></p>
+</section>
+
+<section class="band" id="start"><div class="start">
+  <div><h2>Linuxサーバで試す</h2><p>Docker Engine 24以降と、Compose 2.24.7以降が必要です。初回はイメージをビルドし、完了するとサンプル一式が8080番ポートで応答します。</p><div class="row"><a class="btn" href="manual.html#install">導入手順</a></div></div>
+  <div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase/examples/full-stack
+docker compose up -d
+curl http://127.0.0.1:8080/app/</pre></div>
+</div></section>
+</main>
+<footer class="foot"><div><p>HardBaseは、Apache License 2.0で公開しているオープンソースです。イメージに含まれるソフトウェアには、それぞれのライセンスが適用されます。</p><a href="manual.html">マニュアル</a><a href="https://github.com/sixbyte/HardBase">ソースコード</a><a href="../index.html" lang="en">English</a></div></footer>
+<script src="../assets/executables.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>

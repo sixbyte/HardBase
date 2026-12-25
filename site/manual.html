@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HardBase manual</title>
+<meta name="claude:search" content="Manual for HardBase, hardened container images with built-in monitoring. Step-by-step setup, service policies, blocking, logs, production use, troubleshooting and limits, with commands to copy and a table of contents. A documentation page in light and dark themes, also in Japanese.">
+<meta name="description" content="Install HardBase, add services, write policies, turn on blocking and send logs to your SIEM.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://sixbyte.github.io/HardBase/manual.html">
+<link rel="alternate" hreflang="en" href="https://sixbyte.github.io/HardBase/manual.html">
+<link rel="alternate" hreflang="ja" href="https://sixbyte.github.io/HardBase/ja/manual.html">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body class="manual">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html">HardBase</a>
+  <a href="manual.html" aria-current="page">Manual</a>
+  <a class="gh" href="https://github.com/sixbyte/HardBase">GitHub</a>
+  <a href="ja/manual.html" lang="ja" hreflang="ja">日本語</a>
+</header>
+<div class="docwrap"><div class="doc">
+<nav class="toc" aria-label="Contents">
+<a href="#requirements">What you need</a>
+<a href="#install">Install and start monitoring</a>
+<a href="#example">Run the sample setup</a>
+<a href="#services">Use the nginx, PostgreSQL and Redis samples</a>
+<a href="#own-app">Put your own service on HardBase</a>
+<a href="#policy">Write a policy</a>
+<a href="#blocking">Turn on blocking</a>
+<a href="#logs">Send logs to syslog or a SIEM</a>
+<a href="#falco">Add detection with Falco</a>
+<a href="#status">Check the status</a>
+<a href="#production">Run it in production</a>
+<a href="#updates">Keep it up to date</a>
+<a href="#problems">Fix common problems</a>
+<a href="#limits">Limits and untested setups</a>
+</nav>
+<main id="main">
+<h1>Manual</h1>
+<p>HardBase is a base OS for the microservices you build. nginx, PostgreSQL, Redis and a small web app are included as samples, with a Docker Compose setup that runs them together.</p>
+<p>To see it work, follow the first three sections. To run your own service on it, continue with <a href="#own-app">Put your own service on HardBase</a>.</p>
+
+<section id="requirements">
+<h2>What you need</h2>
+<ul>
+<li>A Linux server with Docker Engine 24 or newer and Compose 2.24.7 or newer, plus <code>git</code>, <code>make</code> and <code>curl</code>.</li>
+<li>For blocking: cgroup v2 and a kernel 5.15 or newer with BTF. Current Ubuntu, Debian and RHEL kernels ship with both.</li>
+<li>For Falco, which is optional: a kernel 5.8 or newer with BTF, and permission to run a privileged container.</li>
+</ul>
+</section>
+
+<section id="install">
+<h2>Install and start monitoring</h2>
+<div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+docker compose up -d
+make status</pre></div>
+<p>The first start builds the minimal images, then runs two containers. <code>enforcer</code> reads events from Docker, and <code>sentinel</code> writes the log and sends it on. No application runs yet, and nothing is blocked.</p>
+<p><code>make status</code> lists every container with its settings. Each check of <code>sentinel</code> should say <code>[ OK ]</code>.</p>
+<h3>If the build cannot reach deb.debian.org</h3>
+<div class="code"><pre>APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d</pre></div>
+<p>This skips the latest Debian fixes, so use it only where the network leaves no choice.</p>
+</section>
+
+<section id="example">
+<h2>Run the sample setup</h2>
+<p>The example runs nginx in front of a small web app, with PostgreSQL and Redis behind it. It has its own monitoring, so you can start it without the previous step.</p>
+<div class="code"><pre>cd examples/full-stack
+docker compose up -d
+curl http://127.0.0.1:8080/        # static page from nginx
+curl http://127.0.0.1:8080/app/    # the sample web app behind it</pre></div>
+<p>To see a detection, try to open a shell in nginx. The command fails, and the log shows a <code>detection.container_exec</code> event with severity <code>high</code>.</p>
+<div class="code"><pre>docker compose exec nginx sh
+docker compose logs sentinel | grep detection</pre></div>
+<p>Back in the repository root, <code>make example-down</code> stops the example. <code>make example-clean</code> also deletes its data and passwords.</p>
+</section>
+
+<section id="services">
+<h2>Use the nginx, PostgreSQL and Redis samples</h2>
+<p>Open <code>compose.yaml</code> in the repository root and uncomment the block of each service you want, with the parts it needs:</p>
+<table><thead><tr><th>Service</th><th>Uncomment</th></tr></thead><tbody>
+<tr><td>nginx</td><td><code>nginx</code>, network <code>frontend</code></td></tr>
+<tr><td>Sample web app</td><td><code>web</code>, networks <code>frontend</code> and <code>backend</code></td></tr>
+<tr><td>PostgreSQL 17</td><td><code>db</code>, <code>db-init</code>, <code>secrets-init</code>, network <code>backend</code>, volumes <code>db-data</code>, <code>db-secrets</code>, <code>redis-secrets</code></td></tr>
+<tr><td>Redis 8</td><td><code>redis</code>, <code>secrets-init</code>, network <code>backend</code>, volumes <code>redis-data</code>, <code>redis-secrets</code>, <code>db-secrets</code></td></tr>
+</tbody></table>
+<p>Run <code>docker compose up -d</code> again. Passwords for PostgreSQL and Redis are generated on the first start and kept in volumes. Your static files go in <code>services/nginx/static/</code>. nginx passes <code>/app/</code> to the web app.</p>
+</section>
+
+<section id="own-app">
+<h2>Put your own service on HardBase</h2>
+<p>Your service gets its own image on the HardBase base OS. It does not need any of the samples.</p>
+<ol>
+<li>Choose a base. Run <code>ldd</code> on your program. If it says “not a dynamic executable”, use <code>base-static</code> (about 1.5 MB). Otherwise use <code>base-glibc</code> (about 24 MB).</li>
+<li>Copy <code>templates/static-app/</code> or <code>templates/dynamic-app/</code> to <code>services/&lt;name&gt;/</code> and fill in every <code>TODO</code> in the Dockerfile and in <code>policy.yaml</code>.</li>
+<li>Add the service to <code>compose.yaml</code>:</li>
+</ol>
+<div class="code"><pre>  myservice:
+    &lt;&lt;: [*hardening, *tmp]
+    image: ${REGISTRY:-hardbase}/myservice:${TAG:-dev}
+    build:
+      context: ./services/myservice
+      additional_contexts:
+        &lt;&lt;: *contexts
+        base: service:base-glibc      # or service:base-static
+    networks: [backend]</pre></div>
+<ol start="4">
+<li>Declare each path the app writes to as a <code>tmpfs</code> or a volume, and list it under <code>writable</code>. Everything else is read-only.</li>
+<li>Run <code>docker compose up -d --build</code>, then <code>make policy-check</code> and <code>make status</code>.</li>
+</ol>
+<p>The build fails if the image contains a shell, a package manager, a setuid file or an executable that the policy does not list. The error names the file. Start scripts that need a shell do not work in these images: replace them with config files and command-line flags, or run them once in a separate container, as <code>db-init</code> does.</p>
+</section>
+
+<section id="policy">
+<h2>Write a policy</h2>
+<p>Each service has a <code>policy.yaml</code> next to its Dockerfile. This is a complete example:</p>
+<div class="code"><pre>image: nginx                 # last part of the image name
+executables:                 # every executable file in the image
+  - /usr/sbin/nginx
+writable:                    # tmpfs and volumes the service writes to
+  - /tmp
+network:
+  listen: [8080/tcp]         # ports that clients connect to
+  connect:                   # other containers and private addresses
+    - service: web
+      ports: [8080/tcp]
+  egress:                    # internet; [] means none
+    - host: api.example.com
+      ports: [443/tcp]
+on_violation:                # optional; these are the defaults
+  exec:    { action: block, notify: true }
+  file:    { action: block, notify: true }
+  network: { action: block, notify: true }</pre></div>
+<ul>
+<li><code>connect</code> opens ports on private addresses, <code>egress</code> opens public addresses. Both take <code>host</code> or <code>cidr</code> with <code>ports</code>.</li>
+<li>For a service behind a large CDN, use <code>cidr</code> or only <code>ports</code>. Host names are looked up every 30 seconds, and wildcard names cannot be enforced.</li>
+<li>Replies to incoming traffic and Docker’s own DNS (127.0.0.11) are always allowed. Do not list them.</li>
+</ul>
+<p>After a change, check the files and load them. The enforcer picks them up within 30 seconds.</p>
+<div class="code"><pre>make policy-check
+make policy</pre></div>
+<p>See the <a href="https://github.com/sixbyte/HardBase/blob/main/policies/README.md">full format</a> and the <a href="https://github.com/sixbyte/HardBase/tree/main/policies/examples">samples</a> for a web server, a reverse proxy, a DNS client and a DNS server.</p>
+</section>
+
+<section id="blocking">
+<h2>Turn on blocking</h2>
+<p>Until you set <code>ENFORCE</code>, HardBase relies on the image and the container settings, and only monitors. With it, the kernel refuses what a policy does not allow before it happens.</p>
+<table><thead><tr><th><code>ENFORCE</code> in <code>.env</code></th><th>What runs</th><th>Set up</th></tr></thead><tbody>
+<tr><td><code>off</code> (default)</td><td>Monitoring only</td><td><code>docker compose up -d</code></td></tr>
+<tr><td><code>container</code></td><td>Blocking, from a container</td><td><code>docker compose up -d</code></td></tr>
+<tr><td><code>host</code></td><td>Blocking, from a systemd service</td><td><code>docker compose up -d</code>, then <code>sudo make enforcer-install</code></td></tr>
+</tbody></table>
+<div class="code"><pre>echo ENFORCE=container &gt;&gt; .env
+docker compose up -d
+make status</pre></div>
+<p><code>make status</code> says whether each check works on this kernel and which policies are in force.</p>
+<h3>Container or host service?</h3>
+<p>Start with <code>container</code>: it needs no installation on the server. The <code>host</code> service keeps blocking while Docker restarts, and no <code>docker</code> command can stop it. In return, you install it as root on every server, and run <code>sudo make enforcer-install</code> again after each image update. To remove it, run <code>sudo make enforcer-uninstall</code>, change <code>ENFORCE</code>, and run <code>docker compose up -d</code>.</p>
+<h3>Introduce a new service without breaking it</h3>
+<ol>
+<li>Set <code>action: allow</code> for all three kinds under <code>on_violation</code>. Everything still works, and each step outside the policy is logged.</li>
+<li>Let the service do its normal work, including backups and scheduled jobs.</li>
+<li>Read the <code>detection.policy_violation</code> events and add what is legitimate to the policy.</li>
+<li>Remove the <code>action: allow</code> settings and run <code>make policy</code>.</li>
+</ol>
+<div class="note"><p>The enforcer holds the Docker socket, which gives the same power as root on the server. It accepts no connections for that reason. sentinel, which talks to the outside, has no access to Docker.</p></div>
+</section>
+
+<section id="logs">
+<h2>Send logs to syslog or a SIEM</h2>
+<p>Every event is written to <code>docker compose logs sentinel</code> as one line of JSON. To send events elsewhere as well, add the destination to <code>.env</code> and run <code>docker compose up -d</code>:</p>
+<div class="code"><pre>SYSLOG_ADDR=tls://siem.example.com:6514
+WEBHOOK_URL=https://siem.example.com/ingest
+WEBHOOK_AUTH=Bearer xxx
+MIN_SEVERITY=low</pre></div>
+<table><thead><tr><th>Setting</th><th>Values</th></tr></thead><tbody>
+<tr><td><code>SYSLOG_ADDR</code></td><td><code>udp://</code>, <code>tcp://</code> or <code>tls://</code>, host and port (RFC 5424)</td></tr>
+<tr><td><code>WEBHOOK_URL</code>, <code>WEBHOOK_AUTH</code></td><td>HTTP address, and the content of the <code>Authorization</code> header</td></tr>
+<tr><td><code>WEBHOOK_FORMAT</code></td><td><code>raw</code> (default) or <code>splunk-hec</code></td></tr>
+<tr><td><code>MIN_SEVERITY</code></td><td><code>info</code> (default), <code>low</code>, <code>medium</code>, <code>high</code>, <code>critical</code></td></tr>
+<tr><td><code>HEARTBEAT_INTERVAL</code></td><td>How often sentinel reports that it is alive, <code>1h</code> by default</td></tr>
+</tbody></table>
+<p>Send a test event to your real destinations:</p>
+<div class="code"><pre>docker compose run --rm --no-deps sentinel test-event</pre></div>
+<h3>Events worth an alert</h3>
+<table><thead><tr><th>Event</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>detection.container_exec</code></td><td>Someone ran <code>docker exec</code> on a container</td></tr>
+<tr><td><code>detection.hardening_violation</code></td><td>A HardBase image started with weaker settings, such as root or a writable filesystem</td></tr>
+<tr><td><code>detection.policy_violation</code></td><td>A service left its policy. <code>action</code> says whether it was blocked</td></tr>
+<tr><td><code>agent.enforcer_silent</code></td><td>No report from the enforcer for 90 seconds, so containers are not monitored</td></tr>
+<tr><td><code>agent.enforcer_degraded</code>, <code>agent.enforcer_failed</code></td><td>Some or all kernel checks do not work on this server</td></tr>
+</tbody></table>
+<p>An identical violation is sent once a minute per container, with a count of the rest.</p>
+</section>
+
+<section id="falco">
+<h2>Add detection with Falco</h2>
+<p>Falco is a separate open-source tool that watches system calls. HardBase generates its rules from your policies. Use it to detect steps outside a policy without blocking them. Blocking does not need it.</p>
+<div class="code"><pre>docker compose --profile falco up -d</pre></div>
+<p>Falco needs a privileged container. We have checked that the rules load, but have not yet seen them fire on live traffic, so test them on your server first.</p>
+</section>
+
+<section id="status">
+<h2>Check the status</h2>
+<div class="code"><pre>make status                                              # every container
+docker compose exec sentinel /app/sentinel status nginx  # one service
+make status ARGS=--json                                  # for scripts</pre></div>
+<p>For each container the report shows its settings, the programs it may run, the paths it may write, the networks it can reach, and what gets reported. A line marked <code>[WARN]</code> names a difference between the policy and the running container.</p>
+</section>
+
+<section id="production">
+<h2>Run it in production</h2>
+<p>Production servers should not build images. Build once, publish to a registry, and pin the version.</p>
+<div class="note"><p>On 25 December 2026 the project’s own images on GitHub’s registry could not be pulled without signing in. Until that changes, publish from your own fork: its <code>images</code> workflow builds, checks and signs the images when run on <code>main</code>. The registry path still uses the earlier project name, <code>secureos</code>.</p></div>
+<ol><li>Set the registry and a fixed version in <code>.env</code>:</li></ol>
+<div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/secureos
+TAG=&lt;git sha&gt;</pre></div>
+<ol start="2"><li>Check the signature, if you want proof of where the image was built:</li></ol>
+<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/secureos/nginx:&lt;git sha&gt; \
+  --certificate-identity-regexp 'https://github.com/&lt;owner&gt;/&lt;repo&gt;/.github/workflows/images.yml@.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com</pre></div>
+<ol start="3"><li>Start without building, and check the result:</li></ol>
+<div class="code"><pre>docker compose pull
+docker compose up -d --no-build
+make status</pre></div>
+</section>
+
+<section id="updates">
+<h2>Keep it up to date</h2>
+<p>HardBase takes nginx, PostgreSQL and Redis from the official images and applies the latest Debian fixes on every build. To update a local build:</p>
+<div class="code"><pre>docker compose build --pull --no-cache &amp;&amp; docker compose up -d</pre></div>
+<ul>
+<li>nginx follows the stable release. PostgreSQL stays on 17 and Redis on 8, because a new major version can require a data migration.</li>
+<li>CI rebuilds the published images every week and scans them every day. Set <code>TAG</code> to the new version to use them.</li>
+<li>The scan covers Debian packages, Go programs, nginx, PostgreSQL and Redis. It does not cover libraries built into other programs, such as jemalloc in Redis.</li>
+<li>With <code>ENFORCE=host</code>, run <code>sudo make enforcer-install</code> after every update.</li>
+</ul>
+</section>
+
+<section id="problems">
+<h2>Fix common problems</h2>
+<table><thead><tr><th>Message</th><th>What to do</th></tr></thead><tbody>
+<tr><td><code>HARDEN-CHECK FAIL: unexpected executables: /x</code></td><td>Remove <code>/x</code> from the image or, if the service needs it, add it to <code>executables</code>.</td></tr>
+<tr><td><code>HARDEN-CHECK FAIL: forbidden binary</code></td><td>A shell or a tool was copied in, often with a whole directory. Copy only the files you need.</td></tr>
+<tr><td><code>exec /app/x: no such file or directory</code></td><td>The program needs shared libraries. Use <code>base-glibc</code>.</td></tr>
+<tr><td><code>Read-only file system</code></td><td>Add the path as a <code>tmpfs</code> or volume, and to <code>writable</code>.</td></tr>
+<tr><td><code>Operation not permitted</code> with blocking on</td><td>Find the <code>detection.policy_violation</code> event. If the action is legitimate, add it to the policy and run <code>make policy</code>.</td></tr>
+<tr><td>The <code>policy</code> service exits with 1</td><td>A <code>policy.yaml</code> has an error. <code>docker compose logs policy</code> names the file and the field.</td></tr>
+<tr><td><code>agent.enforcer_silent</code></td><td>Look at <code>docker compose logs enforcer</code>. With <code>ENFORCE=host</code>, use <code>systemctl status hardbase-enforcer</code>.</td></tr>
+<tr><td>Falco: <code>unable to configure the libpman state</code></td><td>This environment does not allow eBPF. Run Falco on a regular Linux server.</td></tr>
+</tbody></table>
+</section>
+
+<section id="limits">
+<h2>Limits and untested setups</h2>
+<h3>What HardBase cannot do</h3>
+<ul>
+<li>It does not prevent the exploitation of a bug, such as a buffer overflow, and does not detect the moment of the break-in.</li>
+<li>It does not detect harmful use of permitted actions, or data hidden in DNS lookups.</li>
+<li>The kernel checks start once the enforcer has seen the container’s start event. In the moments before that, only the image and the container settings protect it.</li>
+<li>If you stop the enforcer, blocking ends. The stop is reported. If the enforcer crashes, containers that are already running stay protected.</li>
+<li>If the kernel does not accept the checks, HardBase reports this and goes on monitoring without blocking.</li>
+</ul>
+<h3>Not tested yet, as of 25 December 2026</h3>
+<ul>
+<li>Blocking on arm64, on RHEL with SELinux, and for IPv6 destinations</li>
+<li>Falco and blocking at the same time</li>
+<li>A server reboot with <code>ENFORCE=host</code></li>
+<li>Falco alerts on live traffic</li>
+</ul>
+<p>Kubernetes is not supported yet. CI tests blocking on amd64 with the enforcer as a container and as a host service. On your own server, run <code>make test-enforce</code> to repeat that test.</p>
+</section>
+</main>
+</div></div>
+<footer class="foot"><div><p>HardBase is open source under the Apache License 2.0. The software inside the images keeps its own licenses.</p><a href="index.html">Home</a><a href="https://github.com/sixbyte/HardBase">Source code</a><a href="ja/manual.html" lang="ja">日本語</a></div></footer>
+<script src="assets/site.js"></script>
+</body>
+</html>

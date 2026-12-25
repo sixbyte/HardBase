@@ -18,7 +18,7 @@ SIEM へ送ります。
 ![monitoring: syslog · SIEM](https://img.shields.io/badge/%E7%9B%A3%E8%A6%96-syslog%20%C2%B7%20SIEM-f97316)
 [![license: Apache 2.0](https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-Apache%202.0-64748b)](LICENSE)
 
-[English](README.md) · AI コーディングエージェント向け：[AGENTS.md](AGENTS.md)
+[紹介サイトとマニュアル](https://sixbyte.github.io/HardBase/ja/) · [English](README.md) · AI コーディングエージェント向け：[AGENTS.md](AGENTS.md)
 
 </div>
 
@@ -185,6 +185,7 @@ sequenceDiagram
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
 | `policies/` | ポリシーの書式とサンプル、HardBase 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
+| `site/` | 紹介サイト：トップページとマニュアル（英語・日本語）。ビルド不要の静的ファイル |
 | `docs/` | 検知の実証とその取得ログ |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
 
@@ -542,6 +543,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 
 | ワークフロー | タイミング | 内容 |
 | --- | --- | --- |
+| `site.yml` | `site/` を変更した main への push | 紹介サイトを GitHub Pages に公開 |
 | `images.yml`（PR） | プルリクエスト | lint、ビルド（硬化チェック込み）、脆弱性スキャン、起動確認、ログ出力テスト |
 | `images.yml`（main・週次） | main への push、毎週月曜 03:00 JST | キャッシュなしのマルチアーキ（amd64・arm64）ビルド、GHCR への push、Cosign のキーレス署名、SBOM と来歴 |
 | `scan.yml` | 毎日 06:00 JST | 公開中のイメージをスキャンし、修正版のある HIGH/CRITICAL が見つかれば再ビルドと Issue 作成 |

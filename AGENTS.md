@@ -119,6 +119,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | --- | --- |
 | Policy format, UDP/DNS handling, host policy | `policies/README.md` |
 | Base image choice, build stages, production flow, diagrams | `README.md` |
+| Website (home page, manual) | `site/`; Japanese pages in `site/ja/`. Change both languages together, and when commands, defaults or measured numbers change |
 | Detection demonstration (RCE), captured logs, eBPF note | `docs/detection-demo.md` (ja: `docs/detection-demo.ja.md`) |
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
