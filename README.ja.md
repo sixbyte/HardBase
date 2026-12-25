@@ -185,7 +185,7 @@ sequenceDiagram
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
 | `examples/full-stack/` | 全サービスを有効にした構成と、ログ出力テスト |
 | `policies/` | ポリシーの書式とサンプル、HardBase 用の Falco ルール。seccomp とワークロードプロファイル（予定） |
-| `k8s/` | Kubernetes 用の構成（Kustomize）。NetworkPolicy は `policy.yaml` から生成 |
+| `k8s/` | Kubernetes 用の構成（Kustomize）。NetworkPolicy は `policy.yaml` から生成。監視の構成も含む |
 | `site/` | 紹介サイト：トップページとマニュアル（英語・日本語）。ビルド不要の静的ファイル |
 | `docs/` | 検知の実証とその取得ログ |
 | `.github/workflows/` | CI、週次の再ビルド、毎日の脆弱性スキャン |
@@ -344,7 +344,9 @@ k8s/create-secrets.sh                # パスワードを生成
 
 Pod は非 root、読み取り専用のルートファイルシステム、ケーパビリティなしで動き、これより弱い設定の Pod は API サーバが拒否します。各 `policy.yaml` から生成した NetworkPolicy が、それ以外の通信を拒否します（NetworkPolicy に対応したネットワークプラグインが必要です）。
 
-**監視と遮断（sentinel、enforcer、Falco ルール、`make status`）は、今のところ Docker でのみ動きます。** 必要な環境、制限、テスト済みの範囲は [k8s/README.md](k8s/README.md)（英語）にあります。
+監視は別の構成 `k8s/monitoring` で追加します。各ノードに 1 つの Pod が動き、コンテナの起動・停止、弱い設定、`policy.yaml` にない動作を syslog や SIEM に通知します。Falco は不要です。
+
+**遮断は、今のところ Docker でのみ動きます。Kubernetes では違反を通知するだけです。** 設定方法、制限、テスト済みの範囲は [k8s/README.md](k8s/README.md)（英語）にあります。
 
 ## サービスポリシー：各サービスに許可すること
 
@@ -594,7 +596,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make test-enforce` | 違反が設定どおりに遮断・許可・通知されるかのテスト |
 | `make test-enforce-host` | ホストのサービスとして動かした場合の同じテスト（導入して削除する。sudo が必要） |
 | `make example-build` | サービスのイメージをビルド |
-| `make k8s-policy` / `make k8s-check` | Kubernetes の NetworkPolicy を `policy.yaml` から再生成／最新かどうかを確認 |
+| `make k8s-policy` / `make k8s-check` | Kubernetes の NetworkPolicy と監視用ポリシーを `policy.yaml` から再生成／最新かどうかを確認 |
 | `make test-k8s` | `k8s/` を新しい kind クラスタに展開してテスト（kind と kubectl が必要） |
 | `sudo make enforcer-install` / `sudo make enforcer-uninstall` | ホストのサービス（`ENFORCE=host`）の導入・更新／削除 |
 | `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
@@ -602,7 +604,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 ## ロードマップ
 
 - 学習によるサービス別 seccomp プロファイルとワークロード許可リスト
-- Kubernetes での監視と遮断
+- Kubernetes での遮断
 - イミュータブルなノードOS
 
 ## ライセンス

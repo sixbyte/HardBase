@@ -4,8 +4,9 @@ Runs the HardBase service images on Kubernetes: nginx, the sample web app, Postg
 The images are the same as with Docker. Each pod gets the hardening of `compose.yaml` in Kubernetes terms,
 and the NetworkPolicies are generated from the `policy.yaml` of each service.
 
-**Not on Kubernetes yet: monitoring (sentinel), blocking (the enforcer), Falco rules and `make status`.** `on_violation` in
-`policy.yaml` has no effect here. What protects a pod is the image, its settings, and the network plugin.
+[Monitoring](#monitoring) is separate and optional: it reports container starts and stops and everything that leaves a `policy.yaml` to
+syslog or your SIEM. **Blocking is not available on Kubernetes yet**: `action: block` in `policy.yaml` only reports here. What protects
+a pod is the image, its settings, and the network plugin.
 
 ## Requirements
 
@@ -43,7 +44,7 @@ Read a password: `kubectl -n hardbase get secret db-secrets -o jsonpath='{.data.
 
 ## NetworkPolicies from `policy.yaml`
 
-`make k8s-policy` writes `base/network-policies.yaml`; `make k8s-check` fails if it is out of date (CI runs it). Do not edit the file.
+`make k8s-policy` writes `base/network-policies.yaml` (and `monitoring/policies.json`, the same policies for the monitoring); `make k8s-check` fails if they are out of date (CI runs it). Do not edit the files.
 
 - `connect: [{ service: db, ports: [5432/tcp] }]` becomes an egress rule for the caller and an ingress rule for `db`.
   `db` is the pod label `app.kubernetes.io/name`, which must equal the Service name.
@@ -54,6 +55,65 @@ Read a password: `kubectl -n hardbase get secret db-secrets -o jsonpath='{.data.
   generated file says so. Use an egress proxy or your network plugin's own policies for less.
 
 It also stops with an error if a workload mounts a writable path or opens a port that its `policy.yaml` does not list.
+
+## Monitoring
+
+`k8s/monitoring` runs one pod on every node, with two containers of the sentinel image:
+
+- **enforcer** follows the containers of its node and loads the kernel checks. In its mode `report` they let everything happen.
+- **sentinel** receives the enforcer's events over localhost and sends them to its log, syslog and a webhook.
+
+The settings go into an overlay of your own:
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../monitoring]          # k8s/monitoring
+images:
+  - { name: hardbase/sentinel, newName: ghcr.io/<owner>/hardbase/sentinel, newTag: <version or commit> }
+configMapGenerator:
+  - name: sentinel-config
+    namespace: hardbase-system
+    behavior: merge
+    literals:
+      - SYSLOG_ADDR=tls://siem.example.com:6514
+      - WEBHOOK_URL=https://siem.example.com/ingest
+```
+
+Use the image of the same version or commit as your checkout, and at least the first version after 25 December 2026: older images cannot run on
+Kubernetes. `overlays/monitoring-local` uses the image built on this machine. The other settings are those of `.env` ([README](../README.md#security-monitoring-and-log-output)); put `WEBHOOK_AUTH`
+into a Secret named `sentinel-secrets` in the namespace `hardbase-system`.
+
+```sh
+kubectl apply -k <your overlay>
+kubectl -n hardbase-system rollout status daemonset/hardbase-monitor
+kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel test-event   # does it reach the SIEM?
+kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel status       # one node; add a pod name to filter
+```
+
+What it reports:
+
+| Event | For |
+| --- | --- |
+| Start, stop, exit code, out of memory, no longer ready | every container |
+| Debug container added to a running pod (`kubectl debug`) | every container |
+| Settings that break the hardening | HardBase images |
+| Program, file write, connection or port outside `policy.yaml`, and attempts the image itself stopped (such as starting a shell) | HardBase images |
+| The enforcer cannot read the API, or a kernel check does not work | each node |
+
+What to know before you use it:
+
+- **The kernel checks need** cgroup v2 and a kernel 5.15+ with BTF. Without them the log says `agent.enforcer_failed` or `agent.enforcer_degraded`, and
+  the rest of the table still works.
+- **The first seconds of a container are not checked.** Kubernetes reports a start about a second late.
+- **`kubectl exec` is not reported as such**, only a program outside the policy that it starts. Record it with the API server's audit log.
+- **The enforcer is powerful.** It runs as root with `BPF`, `PERFMON`, `NET_ADMIN` and `SYS_PTRACE` and sees all processes of the node, but it is not privileged,
+  cannot reach the container runtime, and may only list and watch pods. RBAC cannot limit that to one node, and pod objects include plain environment
+  variables: the enforcer ignores them, but keep secrets in Secrets.
+- Falco is not part of this setup.
+
+After editing a `policy.yaml`, run `make k8s-policy` and apply the overlay again: the monitoring pods restart with the new policies.
 
 ## Add a service
 
@@ -72,10 +132,10 @@ once. This set has no replication, backup or failover: use an operator or a mana
 
 `make build example-build test-k8s` creates a [kind](https://kind.sigs.k8s.io/) cluster, deploys `overlays/local`, tests it and deletes the
 cluster. It checks that the services answer, that traffic outside `policy.yaml` and to the internet is refused, that
-weaker pods are refused, and that data survives a restart.
+weaker pods are refused, that data survives a restart, and that the monitoring reports violations to syslog and a webhook without blocking them.
 
 CI runs it on the versions listed in `.github/workflows/images.yml`, on amd64. Not tested yet, as of 25 December 2026: arm64, Amazon EKS and
-other managed clusters, network volumes (kind uses a directory on the node), and pulling through `overlays/ghcr`.
+other managed clusters, network volumes (kind uses a directory on the node), pulling through `overlays/ghcr`, monitoring on several nodes, and monitoring with a container runtime other than containerd.
 
 ### Amazon EKS
 

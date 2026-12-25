@@ -49,7 +49,7 @@ bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 tmp=$(mktemp -d)
 mkdir "$tmp/results"
 echo "==> Deploy the monitoring first, so that it sees the services start"
-cp -r k8s tests/k8s/monitoring "$tmp"
+cp -R k8s tests/k8s/monitoring "$tmp"
 docker run --rm --network none -v "$PWD":/src:ro hardbase/sentinel:dev policy bundle -root /src \
   /src/services /src/os/sentinel /src/tests/enforce/policies > "$tmp/monitoring/policies.json"
 kubectl create namespace outside

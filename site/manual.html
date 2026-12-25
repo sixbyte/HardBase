@@ -272,7 +272,7 @@ make status</pre></div>
 <li>A server reboot with <code>ENFORCE=host</code></li>
 <li>Falco alerts on live traffic</li>
 </ul>
-<p>On Kubernetes, the images run with the files in <code>k8s/</code>, but monitoring and blocking are not supported there yet. CI tests blocking on amd64 with the enforcer as a container and as a host service. On your own server, run <code>make test-enforce</code> to repeat that test.</p>
+<p>On Kubernetes, the images run with the files in <code>k8s/</code>, and <code>k8s/monitoring</code> reports violations. Blocking is not supported there yet. CI tests blocking on amd64 with the enforcer as a container and as a host service. On your own server, run <code>make test-enforce</code> to repeat that test.</p>
 </section>
 </main>
 </div></div>

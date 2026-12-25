@@ -272,7 +272,7 @@ make status</pre></div>
 <li><code>ENFORCE=host</code>でのサーバの再起動</li>
 <li>実際の通信に対するFalcoの発報</li>
 </ul>
-<p>Kubernetesでは、<code>k8s/</code>の構成でイメージを動かせますが、監視と遮断にはまだ対応していません。遮断は、amd64環境のCIで、コンテナとホストのサービスの両方をテストしています。お使いのサーバでは、<code>make test-enforce</code>で同じテストを実行できます。</p>
+<p>Kubernetesでは、<code>k8s/</code>の構成でイメージを動かし、<code>k8s/monitoring</code>で違反を通知できます。遮断にはまだ対応していません。遮断は、amd64環境のCIで、コンテナとホストのサービスの両方をテストしています。お使いのサーバでは、<code>make test-enforce</code>で同じテストを実行できます。</p>
 </section>
 </main>
 </div></div>
