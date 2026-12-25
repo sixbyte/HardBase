@@ -189,7 +189,7 @@ func loadKernel(prefer string) (*kernel, []string, error) {
 		hookErrs = append(hookErrs, fmt.Errorf("%s: %w", mode, err))
 	}
 	if k.hooks == "" {
-		missing = append(missing, "exec, file and TCP listen checks unavailable: "+errors.Join(hookErrs...).Error())
+		missing = append(missing, "exec, file and TCP listen checks unavailable: "+strings.ReplaceAll(errors.Join(hookErrs...).Error(), "\n", "; "))
 	}
 	if n, err := k.attachExits(spec); n == 0 {
 		missing = append(missing, fmt.Sprintf("attempts already stopped by the image are not reported: %v", err))
@@ -315,6 +315,7 @@ type Enforcer struct {
 	gone    map[uint64]*target // recently stopped, for events that arrive late
 	names   map[string]map[netip.Addr]time.Time
 	lost    uint64
+	blind   bool
 	hooks   string
 	checks  map[string]string
 	missing []string
@@ -561,12 +562,13 @@ func (e *Enforcer) remove(id string) {
 // reconcile brings the kernel in line with the running containers and the current policies.
 func (e *Enforcer) reconcile(ctx context.Context) {
 	ids, err := e.dc.listRunning(ctx)
-	if err != nil {
-		slog.Warn("cannot list containers", "err", err)
-		return
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err != nil {
+		e.setBlind(err)
+		return
+	}
+	e.setBlind(nil)
 	clear(e.gone)
 	for id := range e.targets {
 		if !slices.Contains(ids, id) {
@@ -592,6 +594,22 @@ func (e *Enforcer) reconcile(ctx context.Context) {
 			e.lost = sum
 		}
 	}
+}
+
+// setBlind reports when Docker cannot be reached: running containers keep their policy, but new
+// ones would start without one.
+func (e *Enforcer) setBlind(err error) {
+	if (err != nil) == e.blind {
+		return
+	}
+	e.blind = err != nil
+	ev := newEvent("agent", "agent.enforcer_error", SevHigh, "enforcer", "The enforcer cannot reach Docker: containers started from now on are NOT enforced")
+	if err != nil {
+		ev.Details = map[string]string{"error": err.Error()}
+	} else {
+		ev = newEvent("agent", "agent.enforcer_recovered", SevInfo, "enforcer", "The enforcer reaches Docker again")
+	}
+	e.out.Emit(ev)
 }
 
 // failed reports a container that runs without enforcement.
@@ -630,6 +648,7 @@ func (e *Enforcer) watch(ctx context.Context) {
 		}
 		if ctx.Err() == nil {
 			slog.Warn("docker event stream ended, reconnecting", "err", err)
+			e.reconcile(ctx)
 			select {
 			case <-time.After(time.Second):
 			case <-ctx.Done():
@@ -940,7 +959,15 @@ func enforce(args []string) error {
 	e.out.Emit(ev)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.blind {
+			http.Error(w, "cannot reach Docker", http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, "ok\n")
+	})
 	go http.ListenAndServe("127.0.0.1"+envOr("SENTINEL_LISTEN", ":2801"), mux)
 
 	t := time.NewTicker(reconcileEvery)
