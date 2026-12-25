@@ -40,7 +40,7 @@ func parsePod(t *testing.T, s string) *pod {
 }
 
 func newTestKube(url string) *KubeClient {
-	return &KubeClient{base: url, node: "n1", client: http.DefaultClient, running: map[string]*kubeContainer{}, ended: map[string]string{}}
+	return &KubeClient{base: url, node: "n1", client: http.DefaultClient, running: map[string]*kubeContainer{}, ended: map[string]string{}, pods: map[string]*pod{}}
 }
 
 func actions(evs []dockerEvent) string {

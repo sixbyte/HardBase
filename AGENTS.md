@@ -11,7 +11,7 @@ A template for building minimal, hardened container images and running them with
 - `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
 - `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
 - `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
-- `k8s/` runs the services on Kubernetes (Kustomize), and `k8s/monitoring` the enforcer (report only) and sentinel; no blocking there yet.
+- `k8s/` runs the services on Kubernetes (Kustomize), and `k8s/monitoring` the enforcer and sentinel; it only reports until an overlay adds `k8s/components/blocking`.
 - `policies/` holds the policy format, samples and Falco rules.
 
 Users only run `docker compose up -d`. Keep it that way: every setup step must work from compose.
@@ -130,7 +130,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `status.go` |
 | Blocking: kernel checks, loader, `on_violation` | `os/sentinel/bpf/enforce.bpf.c`, `os/sentinel/src/enforce.go`, `violation.go`; test in `tests/enforce/` |
 | Kubernetes manifests, limits, NetworkPolicy generator | `k8s/README.md`, `os/sentinel/src/k8s.go`; test in `tests/k8s/` |
-| Kubernetes monitoring: pods from the API, `-platform kubernetes -mode report` | `k8s/monitoring/`, `os/sentinel/src/kube.go` |
+| Kubernetes monitoring: pods from the API, `-platform kubernetes -mode report`; blocking: `-mode container` | `k8s/monitoring/`, `k8s/components/blocking/`, `os/sentinel/src/kube.go`, `kube_early.go` (policy in force before the start) |
 | How the enforcer runs (`ENFORCE`), host installer, reports to sentinel | `os/sentinel/enforcer/`, `os/sentinel/src/report.go` |
 | Build-time check | `os/tools/harden-check.sh` |
 | Vulnerability scan and its coverage check | `os/tools/scan-image.sh` |

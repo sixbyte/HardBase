@@ -107,6 +107,7 @@ type kernel struct {
 	hooks string // "lsm" | "fmod_ret" | "" (exec and file checks not available)
 	exits bool   // failed attempts are reported
 	pin   string // directory of the pinned links, "" if not pinned
+	keep  bool   // close leaves the pinned checks in force
 }
 
 func (k *kernel) load(spec *ebpf.CollectionSpec, names []string) (*ebpf.Collection, error) {
@@ -272,7 +273,7 @@ func (k *kernel) pinLinks() error {
 }
 
 func (k *kernel) close() {
-	if k.pin != "" {
+	if k.pin != "" && !k.keep {
 		os.RemoveAll(k.pin)
 	}
 	for _, l := range k.links {
@@ -298,6 +299,7 @@ type target struct {
 	pid    int
 	cfg    bpfContainer
 	plan   *plan
+	early  time.Time // set while only the cgroup is known, not yet the container (Kubernetes)
 }
 
 type Enforcer struct {
@@ -596,8 +598,8 @@ func (e *Enforcer) reconcile(ctx context.Context) {
 	}
 	e.setBlind(nil)
 	clear(e.gone)
-	for id := range e.targets {
-		if !slices.Contains(ids, id) {
+	for id, t := range e.targets {
+		if !slices.Contains(ids, id) && time.Since(t.early) > earlyKeep {
 			e.remove(id)
 		}
 	}
@@ -939,8 +941,8 @@ func newSource(platform, mode string) (containerSource, []netip.Addr, error) {
 		dc, err := newDockerClient(envOr("DOCKER_HOST", "unix:///var/run/docker.sock"))
 		return dc, nil, err
 	case "kubernetes":
-		if mode != modeObserve && mode != modeReport {
-			return nil, nil, fmt.Errorf("-mode %s is not supported on Kubernetes yet (observe | report)", mode)
+		if mode == modeHost {
+			return nil, nil, fmt.Errorf("-mode %s is not supported on Kubernetes (observe | report | container)", mode)
 		}
 		kc, err := newKubeClient()
 		b, _ := os.ReadFile("/etc/resolv.conf")
@@ -1012,6 +1014,9 @@ func enforce(args []string) error {
 	go e.watcher.Run(ctx)
 	go e.watch(ctx)
 	go e.reportState(ctx)
+	if kc, ok := dc.(*KubeClient); ok && e.k != nil {
+		go e.early(ctx, kc)
+	}
 	if e.mode != modeHost { // health check of the container; the host service opens no port
 		go e.serveHealth()
 	}
@@ -1039,6 +1044,9 @@ func enforce(args []string) error {
 			msg := "HardBase enforcer stopped: containers are no longer monitored"
 			if e.k != nil && e.blocks() {
 				msg += " and policies are no longer enforced"
+				if e.k.keep {
+					msg = "HardBase enforcer stopped: running containers keep their policy, but new ones start without one"
+				}
 			}
 			e.out.Emit(newEvent("agent", "agent.enforcer_stop", SevMedium, "enforcer", msg))
 			return nil
@@ -1070,6 +1078,10 @@ func (e *Enforcer) startEnforcing(ctx context.Context) (done func(), err error) 
 		// Nothing to keep in force after a crash
 	} else if err := k.pinLinks(); err != nil {
 		e.missing = append(e.missing, fmt.Sprintf("checks end if the enforcer crashes (cannot pin in %s: %v)", pinRoot, err))
+	} else {
+		// Kubernetes replaces the pod at every change of the image or a policy. The checks stay until
+		// the next enforcer has loaded its own (drainOld), also if that one only reports.
+		k.keep = e.dc.kind() == "kubernetes"
 	}
 	e.drainOld(old) // the new checks are active by now, so there is no gap
 	go e.read(rd)

@@ -63,30 +63,12 @@ It also stops with an error if a workload mounts a writable path or opens a port
 - **enforcer** follows the containers of its node and loads the kernel checks. In its mode `report` they let everything happen.
 - **sentinel** receives the enforcer's events over localhost and sends them to its log, syslog and a webhook.
 
-The settings go into an overlay of your own:
-
-```yaml
-# kustomization.yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources: [../monitoring]          # k8s/monitoring
-images:
-  - { name: hardbase/sentinel, newName: ghcr.io/<owner>/hardbase/sentinel, newTag: <version or commit> }
-configMapGenerator:
-  - name: sentinel-config
-    namespace: hardbase-system
-    behavior: merge
-    literals:
-      - SYSLOG_ADDR=tls://siem.example.com:6514
-      - WEBHOOK_URL=https://siem.example.com/ingest
-```
-
-Use the image of the same version or commit as your checkout, and at least the first version after 25 December 2026: older images cannot run on
-Kubernetes. `overlays/monitoring-local` uses the image built on this machine. The other settings are those of `.env` ([README](../README.md#security-monitoring-and-log-output)); put `WEBHOOK_AUTH`
-into a Secret named `sentinel-secrets` in the namespace `hardbase-system`.
+Set `SYSLOG_ADDR` and `WEBHOOK_URL` in `overlays/monitoring-ghcr/kustomization.yaml`, or in an overlay of your own that uses it as its `resources`. Without them the
+events only go to sentinel's log. The other settings are those of `.env` ([README](../README.md#security-monitoring-and-log-output)); put `WEBHOOK_AUTH` into a Secret
+named `sentinel-secrets` in the namespace `hardbase-system`. `overlays/monitoring-local` uses the image built on this machine.
 
 ```sh
-kubectl apply -k <your overlay>
+kubectl apply -k k8s/overlays/monitoring-ghcr
 kubectl -n hardbase-system rollout status daemonset/hardbase-monitor
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel test-event   # does it reach the SIEM?
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel status       # one node; add a pod name to filter
@@ -106,7 +88,12 @@ What to know before you use it:
 
 - **The kernel checks need** cgroup v2 and a kernel 5.15+ with BTF. Without them the log says `agent.enforcer_failed` or `agent.enforcer_degraded`, and
   the rest of the table still works.
-- **The first seconds of a container are not checked.** Kubernetes reports a start about a second late.
+- **A policy is normally in force before the container's first program starts**, because the enforcer sees the runtime prepare the container and
+  reads `/etc/hardbase/policy.yaml` in its image (for an image without that file, the policy takes effect about a second late). Nothing holds
+  the container back, though: on an overloaded node the first moments may go unchecked. If the enforcer cannot watch the cgroups of the pods, its log says so and
+  policies take effect about a second late.
+- **`connect` covers private addresses** (RFC 1918 and IPv6 ULA). Clusters that give pods or services other addresses, such as 100.64.0.0/10, see that traffic reported,
+  and blocked with blocking on, unless it is listed under `egress`.
 - **`kubectl exec` is not reported**, also when it fails because the image has no shell. Record it with the API server's audit log. A program outside
   the policy that it does start is reported.
 - **The enforcer is powerful.** It runs as root with `BPF`, `PERFMON`, `NET_ADMIN` and `SYS_PTRACE` and sees all processes of the node, but it is not privileged,
@@ -115,6 +102,23 @@ What to know before you use it:
 - Falco is not part of this setup.
 
 After editing a `policy.yaml`, run `make k8s-policy` and apply the overlay again: the monitoring pods restart with the new policies.
+
+### Blocking
+
+By default nothing is blocked. To enforce `policy.yaml` as its `on_violation` says (the default is to block), first run the monitoring for a while and
+make sure that it reports no legitimate behaviour. Then add this to `overlays/monitoring-ghcr/kustomization.yaml` and apply it again:
+
+```yaml
+components: [../../components/blocking]
+```
+
+A blocked program, file write, connection or port fails with "Operation not permitted", and the event says `"blocked_by":"policy"`.
+
+- **To stop blocking**, take the line out and apply the overlay again. Do this **before you delete the monitoring**: the checks deliberately outlive the enforcer
+  (pinned in `/sys/fs/bpf` of the node), so that running containers stay protected while it is updated or after a crash. Deleting the DaemonSet alone leaves them in force until the node restarts.
+- **A container that starts while no enforcer runs on its node is not covered** until the enforcer is back, for example during an update of the monitoring. NetworkPolicies apply all the time.
+- **All nodes switch together.** To try one node first, give the DaemonSet a `nodeSelector` in your own overlay.
+- The published sentinel image must include blocking on Kubernetes: a commit or version later than `aa6b32d`. Older ones refuse to start in this mode.
 
 ## Add a service
 
@@ -126,7 +130,7 @@ After editing a `policy.yaml`, run `make k8s-policy` and apply the overlay again
 
 ## Update
 
-Set `newTag` to the new version (or commit) for all images and apply the overlay again. PostgreSQL and Redis run one replica each and restart
+Set `newTag` to the new version (or commit) for all images, in `overlays/ghcr` and `overlays/monitoring-ghcr`, and apply the overlay again. PostgreSQL and Redis run one replica each and restart
 once. This set has no replication, backup or failover: use an operator or a managed database if you need them.
 
 ## Test
@@ -134,9 +138,10 @@ once. This set has no replication, backup or failover: use an operator or a mana
 `make build example-build test-k8s` creates a [kind](https://kind.sigs.k8s.io/) cluster, deploys `overlays/local`, tests it and deletes the
 cluster. It checks that the services answer, that traffic outside `policy.yaml` and to the internet is refused, that
 weaker pods are refused, that data survives a restart, and that the monitoring reports violations to syslog and a webhook without blocking them.
+Then it turns blocking on: violations fail, the services keep working, running containers stay protected while the enforcer is gone, and going back to reporting leaves nothing blocked.
 
 CI runs it on the versions listed in `.github/workflows/images.yml`, on amd64. Not tested yet, as of 25 December 2026: arm64, Amazon EKS and
-other managed clusters, network volumes (kind uses a directory on the node), pulling through `overlays/ghcr`, monitoring on several nodes, and monitoring with a container runtime other than containerd.
+other managed clusters, network volumes (kind uses a directory on the node), pulling through the `ghcr` overlays, monitoring and blocking on several nodes, and monitoring with a container runtime other than containerd.
 
 ### Amazon EKS
 

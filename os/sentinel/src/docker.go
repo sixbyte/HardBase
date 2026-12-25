@@ -125,7 +125,8 @@ type containerInfo struct {
 			IPAddress string `json:"IPAddress"`
 		} `json:"Networks"`
 	} `json:"NetworkSettings"`
-	Kube *podRef `json:"Kube,omitempty"` // set on Kubernetes only
+	Kube   *podRef `json:"Kube,omitempty"` // set on Kubernetes only
+	cgroup string  // its directory in the cgroup tree, Kubernetes only
 }
 
 type containerMount struct {

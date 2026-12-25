@@ -1,5 +1,6 @@
 # One pod per node: the enforcer watches the containers of the node and reports to sentinel over
-# localhost; sentinel writes the log and sends it to syslog / the SIEM. Nothing is blocked.
+# localhost; sentinel writes the log and sends it to syslog / the SIEM. Nothing is blocked, unless the
+# overlay adds components/blocking.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -77,6 +78,9 @@ spec:
             - { name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
             - { name: cgroup, mountPath: /host/cgroup, readOnly: true }
             - { name: run, mountPath: /run/hardbase }
+            # With blocking, the checks stay in force while this pod is replaced. Without it, this
+            # removes the checks that an earlier pod left there.
+            - { name: bpf, mountPath: /sys/fs/bpf }
       volumes:
         - name: policies
           configMap: { name: policies }
@@ -87,6 +91,8 @@ spec:
               - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }
         - name: cgroup
           hostPath: { path: /sys/fs/cgroup, type: Directory }
+        - name: bpf
+          hostPath: { path: /sys/fs/bpf, type: Directory }
         - name: run   # used by the self-test
           emptyDir: { medium: Memory, sizeLimit: 1Mi }
         - name: tmp

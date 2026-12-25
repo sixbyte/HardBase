@@ -1,0 +1,14 @@
+# Blocks what leaves a policy.yaml, as `on_violation` says. Add it to a monitoring overlay:
+#   components: [../../components/blocking]
+# Taking it out again and applying the overlay ends the blocking.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { kind: DaemonSet, name: hardbase-monitor }
+    patch: |
+      - op: test
+        path: /spec/template/spec/containers/1/name
+        value: enforcer
+      - op: replace
+        path: /spec/template/spec/containers/1/args
+        value: [enforce, -platform, kubernetes, -mode, container]
