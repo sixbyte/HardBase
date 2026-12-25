@@ -26,9 +26,9 @@
 <nav class="toc" aria-label="Contents">
 <a href="#requirements">What you need</a>
 <a href="#install">Install and start monitoring</a>
-<a href="#example">Run the complete example</a>
-<a href="#services">Add nginx, PostgreSQL or Redis</a>
-<a href="#own-app">Harden your own app</a>
+<a href="#example">Run the sample setup</a>
+<a href="#services">Use the nginx, PostgreSQL and Redis samples</a>
+<a href="#own-app">Put your own service on HardBase</a>
 <a href="#policy">Write a policy</a>
 <a href="#blocking">Turn on blocking</a>
 <a href="#logs">Send logs to syslog or a SIEM</a>
@@ -41,7 +41,8 @@
 </nav>
 <main id="main">
 <h1>Manual</h1>
-<p>Install HardBase, add your services, then decide what each of them may do. The first three sections are enough to see it work.</p>
+<p>HardBase is a base OS for the microservices you build. nginx, PostgreSQL, Redis and a small web app are included as samples, with a Docker Compose setup that runs them together.</p>
+<p>To see it work, follow the first three sections. To run your own service on it, continue with <a href="#own-app">Put your own service on HardBase</a>.</p>
 
 <section id="requirements">
 <h2>What you need</h2>
@@ -66,7 +67,7 @@ make status</pre></div>
 </section>
 
 <section id="example">
-<h2>Run the complete example</h2>
+<h2>Run the sample setup</h2>
 <p>The example runs nginx in front of a small web app, with PostgreSQL and Redis behind it. It has its own monitoring, so you can start it without the previous step.</p>
 <div class="code"><pre>cd examples/full-stack
 docker compose up -d
@@ -79,7 +80,7 @@ docker compose logs sentinel | grep detection</pre></div>
 </section>
 
 <section id="services">
-<h2>Add nginx, PostgreSQL or Redis</h2>
+<h2>Use the nginx, PostgreSQL and Redis samples</h2>
 <p>Open <code>compose.yaml</code> in the repository root and uncomment the block of each service you want, with the parts it needs:</p>
 <table><thead><tr><th>Service</th><th>Uncomment</th></tr></thead><tbody>
 <tr><td>nginx</td><td><code>nginx</code>, network <code>frontend</code></td></tr>
@@ -91,7 +92,8 @@ docker compose logs sentinel | grep detection</pre></div>
 </section>
 
 <section id="own-app">
-<h2>Harden your own app</h2>
+<h2>Put your own service on HardBase</h2>
+<p>Your service gets its own image on the HardBase base OS. It does not need any of the samples.</p>
 <ol>
 <li>Choose a base. Run <code>ldd</code> on your program. If it says “not a dynamic executable”, use <code>base-static</code> (about 1.5 MB). Otherwise use <code>base-glibc</code> (about 24 MB).</li>
 <li>Copy <code>templates/static-app/</code> or <code>templates/dynamic-app/</code> to <code>services/&lt;name&gt;/</code> and fill in every <code>TODO</code> in the Dockerfile and in <code>policy.yaml</code>.</li>

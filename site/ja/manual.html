@@ -26,9 +26,9 @@
 <nav class="toc" aria-label="目次">
 <a href="#requirements">必要なもの</a>
 <a href="#install">導入して監視を始める</a>
-<a href="#example">サンプル一式を動かす</a>
-<a href="#services">nginx・PostgreSQL・Redisを追加する</a>
-<a href="#own-app">自作アプリを堅牢にする</a>
+<a href="#example">付属のサンプルを動かす</a>
+<a href="#services">nginx・PostgreSQL・Redisのサンプルを使う</a>
+<a href="#own-app">自作サービスをHardBaseに載せる</a>
 <a href="#policy">ポリシーを書く</a>
 <a href="#blocking">遮断を有効にする</a>
 <a href="#logs">syslogやSIEMへログを送る</a>
@@ -41,7 +41,8 @@
 </nav>
 <main id="main">
 <h1>マニュアル</h1>
-<p>HardBaseを導入し、サービスを追加して、それぞれに許可する動作を決めるまでの手順です。最初の3つの章だけで、動作を確認できます。</p>
+<p>HardBaseは、自作マイクロサービスのベースOSとして使えます。nginx・PostgreSQL・Redisと小さなWebアプリは、まとめて動かせるDocker Compose構成とともに、サンプルとして付属しています。</p>
+<p>動作を試すには、最初の3つの章に沿って進めてください。自作のサービスを動かすには、「<a href="#own-app">自作サービスをHardBaseに載せる</a>」へ進んでください。</p>
 
 <section id="requirements">
 <h2>必要なもの</h2>
@@ -66,7 +67,7 @@ make status</pre></div>
 </section>
 
 <section id="example">
-<h2>サンプル一式を動かす</h2>
+<h2>付属のサンプルを動かす</h2>
 <p>nginxの背後で小さなWebアプリが動き、その奥にPostgreSQLとRedisがある構成です。監視も含まれているので、前の手順を行わなくても起動できます。</p>
 <div class="code"><pre>cd examples/full-stack
 docker compose up -d
@@ -79,7 +80,7 @@ docker compose logs sentinel | grep detection</pre></div>
 </section>
 
 <section id="services">
-<h2>nginx・PostgreSQL・Redisを追加する</h2>
+<h2>nginx・PostgreSQL・Redisのサンプルを使う</h2>
 <p>リポジトリの最上位にある<code>compose.yaml</code>を開き、使いたいサービスのブロックと、必要な項目のコメントを外します。</p>
 <table><thead><tr><th>サービス</th><th>コメントを外す項目</th></tr></thead><tbody>
 <tr><td>nginx</td><td><code>nginx</code>、ネットワーク<code>frontend</code></td></tr>
@@ -91,7 +92,8 @@ docker compose logs sentinel | grep detection</pre></div>
 </section>
 
 <section id="own-app">
-<h2>自作アプリを堅牢にする</h2>
+<h2>自作サービスをHardBaseに載せる</h2>
+<p>HardBaseのベースOSの上に、自作サービス専用のイメージを作ります。付属のサンプルは必要ありません。</p>
 <ol>
 <li>ベースを選びます。プログラムに対して<code>ldd</code>を実行し、「not a dynamic executable」と表示されたら<code>base-static</code>（約1.5 MB）、それ以外は<code>base-glibc</code>（約24 MB）を使います。</li>
 <li><code>templates/static-app/</code>または<code>templates/dynamic-app/</code>を<code>services/&lt;名前&gt;/</code>へコピーし、Dockerfileと<code>policy.yaml</code>の<code>TODO</code>をすべて埋めます。</li>

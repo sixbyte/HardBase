@@ -69,6 +69,19 @@ button{font:inherit;color:inherit;cursor:pointer}
 .read span{color:var(--fog);font-size:16px;line-height:1.45}
 .read code{display:block;color:var(--bone)}
 
+/* your service and the samples, standing on the base OS */
+.stack{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:14px 14px}
+.stack span{display:block;font-size:15px;line-height:1.45}
+.mine{background:var(--orange);color:var(--ink);border-radius:12px 12px 0 0;padding:26px;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;min-height:230px}
+.mine b{font-size:27px;line-height:1.15;letter-spacing:-.02em}
+.samples{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:end}
+.samples p{grid-column:1/-1;align-self:start;max-width:none;color:var(--fog);font-size:16px}.samples p b{color:var(--bone)}
+.samples div{background:var(--cell);border-radius:12px 12px 0 0;padding:18px;height:130px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px}
+.samples div b{font-size:18px}.samples div span{color:var(--fog);font-size:14px}
+.slab{grid-column:1/-1;margin-top:-14px;background:var(--bone);color:var(--ink);border-radius:0 0 12px 12px;padding:24px 26px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:6px 28px;align-items:center}
+.slab b{font-size:22px;letter-spacing:-.015em}.slab span{font-size:16px}
+@media(max-width:720px){.stack,.slab{grid-template-columns:minmax(0,1fr)}.mine b{font-size:23px}.mine{min-height:150px;border-radius:12px 12px 0 0}.samples{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.samples div{height:104px;border-radius:8px}}
+
 /* attack simulator */
 .sim{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:clamp(24px,3.4vw,52px);align-items:start}
 .grid{width:100%;border-collapse:separate;border-spacing:4px;margin:-4px}

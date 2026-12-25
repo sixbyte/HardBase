@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>HardBase</title>
 <meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black page with one orange accent.">
-<meta name="description" content="nginx・PostgreSQL・Redisや自作アプリのための、最小構成で堅牢なコンテナイメージ。監視を備え、SIEMへ通知します。">
+<meta name="description" content="自作マイクロサービスのための、最小構成で堅牢なコンテナ用ベースOS。監視を備え、SIEMへ通知します。nginx・PostgreSQL・Redisのサンプル付き。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://sixbyte.github.io/HardBase/ja/">
@@ -27,7 +27,7 @@
 <section class="band hero"><div>
   <div class="lead">
     <h1>攻撃者が使える道具を、残さないコンテナ。</h1>
-    <p>HardBaseは、nginx・PostgreSQL・Redisや自作アプリを、シェルもパッケージマネージャもないイメージとしてビルドします。すべてのコンテナを監視し、サービスに必要のない動作を遮断することもできます。</p>
+    <p>HardBaseは、自作マイクロサービスのための、シェルもパッケージマネージャもない最小構成のベースOSです。すべてのコンテナを監視し、サービスに必要のない動作を遮断することもできます。nginx・PostgreSQL・Redisの構成もサンプルとして付属します。</p>
     <div class="row"><a class="btn" href="manual.html">マニュアルを読む</a><a class="btn line" href="#try">攻撃を試してみる</a></div>
   </div>
   <div class="field">
@@ -37,6 +37,16 @@
     <p class="small">1マスが、実行権限の付いた実在のファイル1つです。マスを指すとパスを表示します。</p>
   </div>
 </div></section>
+
+<section class="band deep" id="own">
+  <div class="head"><h2>自作マイクロサービスのベースOSとして使える</h2><p>自分で作ったサービスを最小構成のOSイメージに載せ、短いポリシーを添えるだけで、このページで紹介する堅牢化の検査と監視が働きます。</p></div>
+  <div class="stack">
+    <div class="mine"><b>あなたのマイクロサービス</b><span>Go、Rust、Cのほか、必要なライブラリや実行環境ごと載せたプログラム</span></div>
+    <div class="samples"><p><b>サンプルとして付属：</b> そのまま動かせるDocker Compose構成。流用も削除も自由です</p><div><b>nginx</b><span>Webサーバ</span></div><div><b>Goのアプリ</b><span>差し替え可能</span></div><div><b>PostgreSQL</b><span>データベース</span></div><div><b>Redis</b><span>キャッシュ</span></div></div>
+    <div class="slab"><b>HardBaseのベースOS</b><span>静的なプログラムには<code>base-static</code>（約1.5 MB）、それ以外には<code>base-glibc</code>（約24 MB）</span></div>
+  </div>
+  <div class="row" style="margin-top:32px"><a class="btn" href="manual.html#own-app">自作サービスを載せる手順</a></div>
+</section>
 
 <section class="band bone" id="try">
   <div class="head"><h2>nginxが乗っ取られたら、攻撃者は次に何ができるか</h2>
@@ -55,7 +65,7 @@
 
 <section class="band" id="map-section">
   <div class="head"><h2>全体の構成</h2>
-  <p>リポジトリにあるフルスタックのサンプルです。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
+  <p>リポジトリに付属するサンプルの構成です。Webアプリの位置に、自作のサービスを置けます。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
   <div class="map">
     <div><div class="seg" id="flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="attack">遮断された攻撃</button><button type="button" data-f="exec">docker execの実行</button></div></div>
     <div id="map"></div>

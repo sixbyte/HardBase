@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>HardBase</title>
 <meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
-<meta name="description" content="Minimal, hardened container images for nginx, PostgreSQL, Redis and your own apps, with monitoring that reports to your SIEM.">
+<meta name="description" content="A minimal, hardened base OS for your own microservices in containers, with monitoring that reports to your SIEM. Includes nginx, PostgreSQL and Redis samples.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://sixbyte.github.io/HardBase/">
@@ -27,7 +27,7 @@
 <section class="band hero"><div>
   <div class="lead">
     <h1>Containers with nothing for an attacker to use.</h1>
-    <p>HardBase builds nginx, PostgreSQL, Redis and your own apps into images without a shell or a package manager. It then watches every container, and can block whatever a service has no reason to do.</p>
+    <p>HardBase is a minimal base OS for your own microservices, without a shell or a package manager. It watches every container, and can block whatever a service has no reason to do. nginx, PostgreSQL and Redis come as ready-made samples.</p>
     <div class="row"><a class="btn" href="manual.html">Read the manual</a><a class="btn line" href="#try">Try to break in</a></div>
   </div>
   <div class="field">
@@ -37,6 +37,16 @@
     <p class="small">Each square is a real file with the execute permission. Point at one to see its path.</p>
   </div>
 </div></section>
+
+<section class="band deep" id="own">
+  <div class="head"><h2>A base OS for the microservices you build</h2><p>Put your own service on a minimal OS image and give it a short policy. It then gets the hardening checks and monitoring shown on this page.</p></div>
+  <div class="stack">
+    <div class="mine"><b>Your microservice</b><span>Go, Rust, C, or any program with the libraries and runtime it needs</span></div>
+    <div class="samples"><p><b>Included as samples:</b> a Docker Compose setup you can run, copy from or delete</p><div><b>nginx</b><span>web server</span></div><div><b>Go web app</b><span>replace it with yours</span></div><div><b>PostgreSQL</b><span>database</span></div><div><b>Redis</b><span>cache</span></div></div>
+    <div class="slab"><b>HardBase base OS</b><span><code>base-static</code>, about 1.5 MB, for static programs. <code>base-glibc</code>, about 24 MB, for everything else.</span></div>
+  </div>
+  <div class="row" style="margin-top:32px"><a class="btn" href="manual.html#own-app">Put your service on HardBase</a></div>
+</section>
 
 <section class="band bone" id="try">
   <div class="head"><h2>Suppose nginx has been hacked. What can the attacker do next?</h2>
@@ -55,7 +65,7 @@
 
 <section class="band" id="map-section">
   <div class="head"><h2>How the parts fit together</h2>
-  <p>This is the complete example from the repository. Follow one path at a time. The enforcer watches the containers.</p></div>
+  <p>This is the sample setup from the repository. Your own services take the place of the web app. Follow one path at a time. The enforcer watches the containers.</p></div>
   <div class="map">
     <div><div class="seg" id="flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="attack">A blocked attack</button><button type="button" data-f="exec">An operator’s docker exec</button></div></div>
     <div id="map"></div>
