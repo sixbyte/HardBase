@@ -11,7 +11,7 @@ A template for building minimal, hardened container images and running them with
 - `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
 - `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
 - `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
-- `policies/` holds the policy format and samples, Falco rules and `host.yaml`.
+- `policies/` holds the policy format, samples and Falco rules.
 
 Users only run `docker compose up -d`. Keep it that way: every setup step must work from compose.
 
@@ -70,7 +70,7 @@ Do these steps in order. Do not skip the checks.
 make lint                      # hadolint, no findings
 make build                     # OS layer builds
 cd examples/full-stack && docker compose up -d --build --wait && cd -   # every service healthy; build includes harden-check
-make policy-check              # every policy.yaml + host.yaml + samples valid
+make policy-check              # every policy.yaml + samples valid
 make example-status            # your service: Hardening all [ OK ], no [WARN] under Policy
 make smoke                     # example answers on 127.0.0.1:8080
 make test-logging              # 12 OK lines, "Log output test: all passed"
@@ -88,7 +88,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 - Never weaken a check to make a build pass: no editing `harden-check.sh` lists, no `privileged`, no `cap_add` without `hardbase.allow-caps`, no `read_only: false`, no `user: root`.
 - Keep `policy.yaml` and the Dockerfile in sync. A new executable needs both.
 - Do not `docker exec` into HardBase containers to inspect them: it raises a high-severity detection. Use `make status` (logged as info) or `docker compose logs`.
-- After editing any `policy.yaml` or `policies/host.yaml` on a running system: `make policy`.
+- After editing any `policy.yaml` on a running system: `make policy`.
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - After editing `os/sentinel/bpf/enforce.bpf.c`: `make bpf` and commit `src/enforce.o`; CI compares the two (`make bpf-check`).
 - Images: use the tag that keeps getting fixes without breaking data: a release channel for stateless software (`nginx:stable-trixie`), the major version for data stores (`postgres:17-trixie`, `redis:8-trixie`). Never `latest`. Pin Actions by version. Renovate proposes major updates.
@@ -117,12 +117,12 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 
 | Need | File |
 | --- | --- |
-| Policy format, UDP/DNS handling, host policy | `policies/README.md` |
+| Policy format, UDP/DNS handling | `policies/README.md` |
 | Base image choice, build stages, production flow, diagrams | `README.md` |
 | Website (home page, manual) | `site/`; Japanese pages in `site/ja/`. Change both languages together, and when commands, defaults or measured numbers change |
 | Detection demonstration (RCE), captured logs, eBPF note | `docs/detection-demo.md` (ja: `docs/detection-demo.ja.md`) |
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
-| Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
+| Rule generator and `status` | `os/sentinel/src/policy.go`, `status.go` |
 | Blocking: kernel checks, loader, `on_violation` | `os/sentinel/bpf/enforce.bpf.c`, `os/sentinel/src/enforce.go`, `violation.go`; test in `tests/enforce/` |
 | How the enforcer runs (`ENFORCE`), host installer, reports to sentinel | `os/sentinel/enforcer/`, `os/sentinel/src/report.go` |
 | Build-time check | `os/tools/harden-check.sh` |

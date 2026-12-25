@@ -5,7 +5,6 @@ How HardBase decides what is normal for each service, and what gets reported.
 | Path | Contents |
 | --- | --- |
 | `../services/<name>/policy.yaml` | **Service policy**: allowed executables, writable paths, listening ports, allowed connections. One per image, next to its Dockerfile. |
-| `host.yaml` | **Host policy**: which processes on the server itself may connect out |
 | `examples/` | Sample policies: web server, reverse proxy, DNS client, DNS server |
 | `falco/hardbase_rules.yaml` | Rules for every HardBase image (failed exec, fileless execution, credential reads, escape syscalls) and the shared macros |
 | `falco/hardbase-output.yaml` | Falco config: send alerts to sentinel, load the generated per-service rules |
@@ -145,27 +144,9 @@ Falco checks the destination port and protocol of internal connections; which co
 
 Copy one to `services/<name>/policy.yaml` and change `image`.
 
-## Host policy (`host.yaml`)
+## Scope: containers only
 
-Falco also sees processes on the server itself (outside containers). `host.yaml` lists which of them may open connections; anything else is reported as `HardBase Host Unexpected Egress`.
-
-```yaml
-enabled: true
-priority: WARNING              # hosts change more than images; raise it once the list is stable
-egress:                        # connections to public addresses
-  - processes: [dockerd, containerd, containerd-shim*]   # process names (Falco proc.name, max 15 chars), globs allowed
-    ports: [443/tcp]
-    note: image pulls from registries
-  - processes: [chronyd, ntpd, systemd-timesyn*]
-    ports: [123/udp]
-# connect:                     # optional: also check connections to private addresses
-#   - cidr: 10.0.0.0/8
-#     ports: [514/udp, 6514/tcp]
-```
-
-The shipped file allows image pulls, OS package updates, name resolution, time sync and Falco downloads. Incoming connections (SSH, published container ports) need no entry: replies are not new connections. Traffic of containers is covered by their service policies, not by this file.
-
-Start with the shipped list, watch the alerts for a few days, add what is legitimate for your servers, then raise `priority`. Set `enabled: false` to turn host monitoring off.
+Policies and alerts cover containers. Processes on the server itself (administration, package updates, image pulls) are not monitored: Falco's own rules also see them, and sentinel drops those alerts.
 
 ### Kernel-level detection needs Falco
 
