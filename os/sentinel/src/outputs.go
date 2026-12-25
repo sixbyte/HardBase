@@ -26,6 +26,7 @@ type Output interface {
 type Dispatcher struct {
 	minSev Severity
 	queues []chan Event
+	log    []bool // this output is the log, not a notification
 	wg     sync.WaitGroup
 }
 
@@ -34,6 +35,8 @@ func NewDispatcher(minSev Severity, outs []Output) *Dispatcher {
 	for _, o := range outs {
 		q := make(chan Event, 1024)
 		d.queues = append(d.queues, q)
+		l, ok := o.(interface{ IsLog() bool })
+		d.log = append(d.log, ok && l.IsLog())
 		d.wg.Add(1)
 		go func(o Output, q chan Event) {
 			defer d.wg.Done()
@@ -58,7 +61,10 @@ func (d *Dispatcher) Emit(ev Event) {
 	if sevRank[ev.Severity] < sevRank[d.minSev] {
 		return
 	}
-	for _, q := range d.queues {
+	for i, q := range d.queues {
+		if ev.Notify != nil && !*ev.Notify && !d.log[i] {
+			continue
+		}
 		select {
 		case q <- ev:
 		default:
@@ -85,6 +91,7 @@ func (d *Dispatcher) Close(timeout time.Duration) {
 type stdoutOutput struct{ mu sync.Mutex }
 
 func (o *stdoutOutput) Name() string { return "stdout" }
+func (o *stdoutOutput) IsLog() bool  { return true }
 func (o *stdoutOutput) Send(ev Event) error {
 	b, _ := json.Marshal(ev)
 	o.mu.Lock()

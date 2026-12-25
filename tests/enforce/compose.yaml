@@ -1,0 +1,34 @@
+# Added to the top compose.yaml by tests/enforce/run.sh
+x-probe: &probe
+  profiles: [test]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: { PEER: log-receiver }
+  networks: [monitor]
+  restart: "no"
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=8m
+    - /data:rw,nosuid,nodev,size=8m,mode=1777   # writable, but not in the policy
+
+services:
+  policy:
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/hardbase/policies", "-host", "/src/policies/host.yaml", "/src/services", "/src/os/sentinel", "/src/enforce-test"]
+    volumes:
+      - ./tests/enforce/policies:/src/enforce-test:ro
+  log-receiver:
+    networks: [monitor]
+  probe-block:
+    <<: *probe
+    image: hardbase/probe-block:dev
+    build: &build
+      context: ./tests/enforce
+      additional_contexts: { base: "service:base-static" }
+  probe-allow:
+    <<: *probe
+    image: hardbase/probe-allow:dev
+    build: *build
+  probe-quiet:
+    <<: *probe
+    image: hardbase/probe-quiet:dev
+    build: *build

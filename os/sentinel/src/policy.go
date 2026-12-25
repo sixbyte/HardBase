@@ -39,7 +39,9 @@ type Policy struct {
 		// Egress: connections to public addresses. Empty means none: any is a detection.
 		Egress []Peer `yaml:"egress" json:"egress"`
 	} `yaml:"network" json:"network"`
-	Source string `yaml:"-" json:"source"`
+	// OnViolation: block or allow, and notify or not, per kind of violation.
+	OnViolation OnViolation `yaml:"on_violation" json:"on_violation"`
+	Source      string      `yaml:"-" json:"source"`
 }
 
 // Peer is an allowed destination. Every field is optional; ports are "8080/tcp", "53/udp" or "443" (= tcp).
@@ -122,6 +124,9 @@ func (p *Policy) validate() error {
 				}
 			}
 		}
+	}
+	if err := p.OnViolation.setDefaults(); err != nil {
+		bad("%v", err)
 	}
 	check("connect", p.Network.Connect)
 	check("egress", p.Network.Egress)

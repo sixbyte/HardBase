@@ -25,6 +25,7 @@ git clone <repo> hardbase && cd hardbase
 touch .env                            # settings go here, see below
 docker compose up -d                  # builds the OS images + sentinel, compiles policies, starts monitoring
 docker compose --profile falco up -d  # optional: kernel-level detection
+docker compose --profile enforce up -d  # optional: block what policy.yaml does not allow (cgroup v2, kernel 5.15+ with BTF)
 make status                           # every check of sentinel should be [ OK ]
 ```
 
@@ -56,6 +57,7 @@ Do these steps in order. Do not skip the checks.
    - `executables`: every executable file in the image. Must match what the Dockerfile puts in `/rootfs`.
    - `writable`: every tmpfs and volume path the service writes to.
    - `network.listen`: ports it accepts traffic on. `connect`: containers / private addresses it calls (with ports). `egress`: internet destinations; `[]` if none.
+   - `on_violation`: optional. Default for `exec`, `file` and `network` is `{action: block, notify: true}`; blocking needs the `enforce` profile. Use `action: allow` (log only) while you learn what a service does, and `notify: false` only when asked to.
    - Docker DNS (127.0.0.11) and replies on `listen` ports are always allowed; do not add them.
 5. **compose.yaml**: copy the `nginx` block, change names, set `base: service:base-static|base-glibc`, declare every writable path as `tmpfs` or a volume, put data stores on the `internal: true` network. Add a commented-out block to the top `compose.yaml` and a live one to `examples/full-stack/compose.yaml`.
 6. **CI**: add `{ image, base, dir }` to the `publish-services` matrix in `.github/workflows/images.yml` and the image to the matrix in `.github/workflows/scan.yml`.
@@ -71,6 +73,8 @@ make policy-check              # every policy.yaml + host.yaml + samples valid
 make example-status            # your service: Hardening all [ OK ], no [WARN] under Policy (docker-proxy WARNs are expected)
 make smoke                     # example answers on 127.0.0.1:8080
 make test-logging              # 12 OK lines, "Log output test: all passed"
+make test-unit                 # sentinel unit tests
+make test-enforce              # "Enforcement test: all passed" and "Example under enforcement: all passed" (needs a kernel that lets eBPF programs load)
 make scan                      # no fixable HIGH/CRITICAL (needs network)
 ```
 
@@ -85,6 +89,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 - After editing any `policy.yaml` or `policies/host.yaml` on a running system: `make policy`.
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - Pin new images and Actions by version; Renovate keeps them updated.
+- After editing `os/sentinel/bpf/enforce.bpf.c`: `make bpf` and commit `src/enforce.o`; CI compares the two (`make bpf-check`).
 - Never commit `.env` or anything under `compose/secrets/`.
 
 ## Common failures
@@ -99,6 +104,8 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | `policy` service exits 1, sentinel does not start | Invalid `policy.yaml`. The log (`docker compose logs policy`) names the file and field. |
 | `apt-get update` fails during build | No access to deb.debian.org: `APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie`. |
 | Falco: `unable to configure the libpman state` | The environment does not allow eBPF (some VMs, containers, CI). Run Falco on a regular Linux host. |
+| A service fails with `Operation not permitted` under the `enforce` profile | Its policy is missing a real behaviour. The `detection.policy_violation` event names the path or destination; confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
+| `agent.enforcer_degraded` | The kernel refused some checks (lockdown, no BTF, old kernel). The event and `make status` name them; the others stay in force. |
 | docker-proxy: `Address family not supported` | Host without IPv6: keep `DISABLE_IPV6: 1`. |
 | Falco alert storm from one service | The policy is missing a real behaviour. Check the alert's `dest`/`file`/`exe`, confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
 
@@ -111,5 +118,6 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | Detection demonstration (RCE), captured logs, eBPF note | `docs/detection-demo.md` (ja: `docs/detection-demo.ja.md`) |
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
+| Blocking: kernel checks, loader, `on_violation` | `os/sentinel/bpf/enforce.bpf.c`, `os/sentinel/src/enforce.go`, `violation.go`; test in `tests/enforce/` |
 | Build-time check | `os/tools/harden-check.sh` |
 | Vulnerability scan and its coverage check | `os/tools/scan-image.sh` |

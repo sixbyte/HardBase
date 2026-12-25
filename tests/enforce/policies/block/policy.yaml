@@ -1,0 +1,12 @@
+# Used by tests/enforce/run.sh. /app/extra and /data are left out on purpose.
+image: probe-block
+executables:
+  - /app/probe
+writable:
+  - /tmp
+network:
+  listen: [8080/tcp]
+  connect:
+    - service: log-receiver
+      ports: [8088/tcp]
+  egress: []
