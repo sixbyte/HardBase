@@ -13,7 +13,6 @@ manager and nothing an attacker can pivot through — then watch every container
 that reports to your SIEM.
 
 [![images](https://github.com/sixbyte/HardBase/actions/workflows/images.yml/badge.svg)](https://github.com/sixbyte/HardBase/actions/workflows/images.yml)
-[![daily scan](https://github.com/sixbyte/HardBase/actions/workflows/scan.yml/badge.svg)](https://github.com/sixbyte/HardBase/actions/workflows/scan.yml)
 ![hardening: build-enforced](https://img.shields.io/badge/hardening-build--enforced-16a34a)
 ![runtime: read--only · non--root · cap--drop ALL](https://img.shields.io/badge/runtime-read--only%20%C2%B7%20non--root%20%C2%B7%20cap--drop%20ALL-0ea5e9)
 ![monitoring: syslog · SIEM](https://img.shields.io/badge/monitoring-syslog%20%C2%B7%20SIEM-f97316)
@@ -51,21 +50,20 @@ those tools and watches for the attempt.**
 
 | | Official `nginx:1.29` | `hardbase/nginx` |
 | --- | --- | --- |
-| Image size | ~162 MB | **~42 MB** |
+| Image size | ~240 MB | **~42 MB** |
 | Executable files | 450 | **1** (`/usr/sbin/nginx`) |
 | setuid / setgid files | 11 | **0** |
 | Shell / package manager | yes | **none** |
-| Fixable HIGH/CRITICAL CVEs (Trivy) | many | **0** |
 | Root filesystem at runtime | writable | **read-only** |
 
-<sub>Measured in this repository on 2026-12-25 (`docker create` + `docker export`, Trivy 0.77 with `--ignore-unfixed`). Reproduce with `make scan` and `make example-status`.</sub>
+<sub>Measured in this repository on 2026-12-25 on amd64: size from `docker images`, file counts from the exported filesystem of `nginx:1.29-trixie` and `hardbase/nginx:dev`.</sub>
 
 ## See it stop an attack
 
-We ran a deliberately vulnerable service **on a HardBase-hardened container** and simulated
-what an attacker's payload does after a buffer-overflow RCE: fetch a second stage with `curl`,
-and drop + run a script with `echo`. Every step was blocked by the hardening, and the attempts
-are reported by the monitor.
+We ran a deliberately vulnerable service **on a HardBase-hardened container**. Rather than
+exploit a real memory-corruption bug, its endpoint performs the moves an attacker's payload
+would run *after* an RCE: fetch a second stage with `curl`, and drop + run a script with
+`echo`. Every step was blocked by the hardening.
 
 <div align="center">
 <img alt="An RCE payload is blocked at every step inside a HardBase container" src="docs/assets/detection-proof.png" width="820">
@@ -80,16 +78,21 @@ are reported by the monitor.
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied   # …but /tmp is noexec
 ```
 
-No second stage, no shell, nothing persisted, nothing executed. On top of that, the monitor
-reports the activity — here is a real `sentinel` event for an `exec` attempt into the container:
+No second stage, no shell, nothing persisted, nothing executed.
+
+The attempts are also **reported**, by two layers: a host-side `docker exec`/`docker run`
+attempt is caught live by `sentinel` from the Docker event stream (confirmed in this test) —
 
 ```json
 {"type":"detection.container_exec","severity":"high","source":"docker","rule":"exec-into-container",
  "message":"Unexpected exec into a HardBase container: vuln-demo","process":{"cmdline":"/bin/sh "}}
 ```
 
-The full walkthrough, every captured log, the Falco rules that catch the *in-container*
-attempts, and an honest note on what needs a real eBPF-capable host, are in
+— while the **in-container** steps (the `curl`/`sh`/`/tmp` calls above, and the refused write to
+the read-only root) are caught by Falco rules that flow through `sentinel` to your SIEM. Falco
+needs a kernel eBPF probe, which **could not start in our test sandbox**, so those rules are
+rule-validated, not observed firing here. The full walkthrough, every captured log, the exact
+rule-per-step mapping (confirmed-live vs rule-validated), and the SIEM path are in
 **[docs/detection-demo.md](docs/detection-demo.md)**.
 
 ## Quick start
@@ -475,6 +478,8 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `images.yml` (main, weekly) | Push to main; Mondays 03:00 JST | Multi-arch (amd64, arm64) build without cache, push to GHCR, Cosign keyless signing, SBOM and provenance |
 | `scan.yml` | Daily 06:00 JST | Scans the published images; fixable HIGH/CRITICAL findings trigger a rebuild and an issue |
 | `renovate.json` | Mondays | Update PRs for Go, base images and Actions (Actions pinned to SHAs; database major versions as separate PRs) |
+
+> **Known limitation:** Trivy does not recognise the HardBase OS ID, so it currently skips the Debian packages in these images (`Unsupported os`, "Not scanned"). Only Go binaries are scanned. A green `make scan` or `scan.yml` run is therefore not evidence that the images have no known vulnerabilities.
 
 Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repository to get update PRs.
 

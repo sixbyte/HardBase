@@ -13,7 +13,6 @@ nginx・PostgreSQL・Redis や自作アプリを、シェルもパッケージ�
 SIEM へ送ります。
 
 [![images](https://github.com/sixbyte/HardBase/actions/workflows/images.yml/badge.svg)](https://github.com/sixbyte/HardBase/actions/workflows/images.yml)
-[![daily scan](https://github.com/sixbyte/HardBase/actions/workflows/scan.yml/badge.svg)](https://github.com/sixbyte/HardBase/actions/workflows/scan.yml)
 ![hardening: build-enforced](https://img.shields.io/badge/%E7%A1%AC%E5%8C%96-%E3%83%93%E3%83%AB%E3%83%89%E6%99%82%E3%81%AB%E5%BC%B7%E5%88%B6-16a34a)
 ![runtime: read-only · non-root · cap-drop ALL](https://img.shields.io/badge/%E5%AE%9F%E8%A1%8C%E6%99%82-read--only%20%C2%B7%20non--root%20%C2%B7%20cap--drop%20ALL-0ea5e9)
 ![monitoring: syslog · SIEM](https://img.shields.io/badge/%E7%9B%A3%E8%A6%96-syslog%20%C2%B7%20SIEM-f97316)
@@ -50,20 +49,19 @@ SIEM へ送ります。
 
 | | 公式 `nginx:1.29` | `hardbase/nginx` |
 | --- | --- | --- |
-| イメージサイズ | 約 162 MB | **約 42 MB** |
+| イメージサイズ | 約 240 MB | **約 42 MB** |
 | 実行ファイル数 | 450 | **1**（`/usr/sbin/nginx`） |
 | setuid / setgid ファイル | 11 | **0** |
 | シェル / パッケージマネージャ | あり | **なし** |
-| 修正可能な HIGH/CRITICAL CVE（Trivy） | 多数 | **0** |
 | 実行時のルートファイルシステム | 書き込み可 | **読み取り専用** |
 
-<sub>本リポジトリで 2026-12-25 に計測（`docker create` + `docker export`、Trivy 0.77 を `--ignore-unfixed` で実行）。`make scan` と `make example-status` で再現できます。</sub>
+<sub>本リポジトリで 2026-12-25 に計測（amd64）。サイズは `docker images`、ファイル数は `nginx:1.29-trixie` と `hardbase/nginx:dev` を書き出したファイルシステムから数えた値です。</sub>
 
 ## 攻撃を止める様子を見る
 
-**HardBase で硬化したコンテナ**上で、わざと脆弱なサービスを動かし、バッファオーバーフロー RCE の
-後に攻撃者のペイロードが行うこと — `curl` で次の段階を取得し、`echo` でスクリプトを書いて実行する —
-を再現しました。すべての手順が硬化によって止められ、試みは監視側が検知します。
+**HardBase で硬化したコンテナ**上で、わざと脆弱なサービスを動かしました。本物のメモリ破壊バグを
+突くのではなく、エンドポイントが、RCE の *後* に攻撃者のペイロードが行う動作 — `curl` で次の段階を
+取得し、`echo` でスクリプトを書いて実行する — を実行します。すべての手順が硬化によって止められました。
 
 <div align="center">
 <img alt="HardBase コンテナ内で RCE ペイロードが各段階で止められる様子" src="docs/assets/detection-proof.png" width="820">
@@ -78,16 +76,21 @@ SIEM へ送ります。
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied   # …が noexec
 ```
 
-次の段階も、シェルも取れず、何も残らず、何も実行できません。さらに監視側がその動きを報告します。
-以下は、コンテナへの `exec` 試行に対する実際の `sentinel` イベントです。
+次の段階も、シェルも取れず、何も残らず、何も実行できません。
+
+試みは2つのレイヤーで**報告**もされます。ホスト側の `docker exec`／`docker run` は sentinel が
+Docker イベントから実機でライブ検知します（今回のテストで確認済み）。
 
 ```json
 {"type":"detection.container_exec","severity":"high","source":"docker","rule":"exec-into-container",
  "message":"Unexpected exec into a HardBase container: vuln-demo","process":{"cmdline":"/bin/sh "}}
 ```
 
-詳しい手順、取得したすべてのログ、コンテナ内部の試みを捉える Falco ルール、そして実際に eBPF が
-使えるホストで何が必要かの正直な注記は、**[docs/detection-demo.ja.md](docs/detection-demo.ja.md)**
+一方、**コンテナ内部**の各段階（上記の `curl`/`sh`/`/tmp` の呼び出しや、読み取り専用ルートへの拒否
+された書き込み）は Falco ルールが捉え、sentinel を経由して SIEM へ流れます。Falco にはカーネルの
+eBPF プローブが必要で、**今回のテスト環境では起動できなかった**ため、これらは発報を確認したのでは
+なくルール検証のみです。詳しい手順、取得したすべてのログ、段階ごとの正確な対応（実機確認済み／
+ルール検証済みの区別）、SIEM への経路は **[docs/detection-demo.ja.md](docs/detection-demo.ja.md)**
 にあります。
 
 ## クイックスタート
@@ -472,6 +475,8 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `images.yml`（main・週次） | main への push、毎週月曜 03:00 JST | キャッシュなしのマルチアーキ（amd64・arm64）ビルド、GHCR への push、Cosign のキーレス署名、SBOM と来歴 |
 | `scan.yml` | 毎日 06:00 JST | 公開中のイメージをスキャンし、修正版のある HIGH/CRITICAL が見つかれば再ビルドと Issue 作成 |
 | `renovate.json` | 毎週月曜 | Go・ベースイメージ・Actions の更新 PR（Actions は SHA で固定、DB のメジャー版は個別 PR） |
+
+> **既知の制限：** Trivy は HardBase の OS ID を認識しないため、現在はイメージ内の Debian パッケージをスキャンしていません（`Unsupported os`、「Not scanned」）。スキャンされるのは Go バイナリだけです。そのため、`make scan` や `scan.yml` が成功していても、既知の脆弱性がないことの証明にはなりません。
 
 更新 PR を受け取るには、リポジトリに [Renovate GitHub App](https://github.com/apps/renovate) をインストールしてください。
 
