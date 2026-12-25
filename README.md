@@ -18,7 +18,7 @@ that reports to your SIEM.
 ![monitoring: syslog · SIEM](https://img.shields.io/badge/monitoring-syslog%20%C2%B7%20SIEM-f97316)
 [![license: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-64748b)](LICENSE)
 
-[日本語](README.ja.md) · For AI coding agents: [AGENTS.md](AGENTS.md)
+[Website and manual](https://sixbyte.github.io/HardBase/) · [日本語](README.ja.md) · For AI coding agents: [AGENTS.md](AGENTS.md)
 
 </div>
 
@@ -546,6 +546,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 
 | Workflow | When | What |
 | --- | --- | --- |
+| `site.yml` | Push to main that changes `site/` | Publishes the website to GitHub Pages |
 | `images.yml` (PR) | Pull requests | Lint, build (incl. hardening check), vulnerability scan, smoke test, log output test |
 | `images.yml` (main, weekly) | Push to main; Mondays 03:00 JST | Multi-arch (amd64, arm64) build without cache, push to GHCR, Cosign keyless signing, SBOM and provenance |
 | `scan.yml` | Daily 06:00 JST | Scans the published images; fixable HIGH/CRITICAL findings trigger a rebuild and an issue |
