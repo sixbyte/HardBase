@@ -4,7 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [../../monitoring]
 images:
-  - { name: hardbase/sentinel, newName: ghcr.io/sixbyte/hardbase/sentinel, newTag: bb7f9f28fd57175c552dddf382efab3c8e8908e7 }
+  - { name: hardbase/sentinel, newName: ghcr.io/sixbyte/hardbase/sentinel, newTag: 1.1.0 }
 configMapGenerator:
   - name: sentinel-config
     namespace: hardbase-system

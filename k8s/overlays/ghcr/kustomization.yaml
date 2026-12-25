@@ -4,7 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources: [../../base]
 images:
-  - { name: hardbase/nginx, newName: ghcr.io/sixbyte/hardbase/nginx, newTag: bb7f9f28fd57175c552dddf382efab3c8e8908e7 }
-  - { name: hardbase/sample-web, newName: ghcr.io/sixbyte/hardbase/sample-web, newTag: bb7f9f28fd57175c552dddf382efab3c8e8908e7 }
-  - { name: hardbase/postgres, newName: ghcr.io/sixbyte/hardbase/postgres, newTag: bb7f9f28fd57175c552dddf382efab3c8e8908e7 }
-  - { name: hardbase/redis, newName: ghcr.io/sixbyte/hardbase/redis, newTag: bb7f9f28fd57175c552dddf382efab3c8e8908e7 }
+  - { name: hardbase/nginx, newName: ghcr.io/sixbyte/hardbase/nginx, newTag: 1.1.0 }
+  - { name: hardbase/sample-web, newName: ghcr.io/sixbyte/hardbase/sample-web, newTag: 1.1.0 }
+  - { name: hardbase/postgres, newName: ghcr.io/sixbyte/hardbase/postgres, newTag: 1.1.0 }
+  - { name: hardbase/redis, newName: ghcr.io/sixbyte/hardbase/redis, newTag: 1.1.0 }

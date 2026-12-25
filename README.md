@@ -325,7 +325,7 @@ Steps for a production host:
 
 ### Releasing a version
 
-Push a tag of the form `X.Y.Z` (no `v`) on main:
+First set `newTag` in `k8s/overlays/ghcr` and `k8s/overlays/monitoring-ghcr` to the new version and merge that. Then push a tag of the form `X.Y.Z` (no `v`) on main:
 
 ```sh
 git switch main && git pull

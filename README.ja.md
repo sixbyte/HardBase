@@ -322,7 +322,7 @@ flowchart LR
 
 ### 版のリリース
 
-main に `X.Y.Z` 形式（`v` なし）のタグを付けて push します。
+先に `k8s/overlays/ghcr` と `k8s/overlays/monitoring-ghcr` の `newTag` を新しい版番号に変更し、マージします。その後、main に `X.Y.Z` 形式（`v` なし）のタグを付けて push します。
 
 ```sh
 git switch main && git pull
