@@ -7,7 +7,7 @@ Humans: see [README.md](README.md). This file is the short, ordered version with
 
 A template for building minimal, hardened container images and running them with security monitoring.
 
-- `os/` is the OS layer: `base-static`, `base-glibc` (distroless bases), `sentinel` (Go monitor), `tools/` (build scripts).
+- `os/` is the OS layer: `base-static`, `base-glibc` (distroless bases), `sentinel` (Go: monitor and enforcer), `tools/` (build scripts).
 - `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
 - `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
 - `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
@@ -25,7 +25,6 @@ git clone <repo> hardbase && cd hardbase
 touch .env                            # settings go here, see below
 docker compose up -d                  # builds the OS images + sentinel, compiles policies, starts monitoring
 docker compose --profile falco up -d  # optional: kernel-level detection
-docker compose --profile enforce up -d  # optional: block what policy.yaml does not allow (cgroup v2, kernel 5.15+ with BTF)
 make status                           # every check of sentinel should be [ OK ]
 ```
 
@@ -35,6 +34,7 @@ make status                           # every check of sentinel should be [ OK ]
 | --- | --- |
 | `SYSLOG_ADDR` | `udp://host:514`, `tcp://host:514`, `tls://host:6514` |
 | `WEBHOOK_URL`, `WEBHOOK_AUTH`, `WEBHOOK_FORMAT` | SIEM HTTP ingestion (`raw` or `splunk-hec`) |
+| `ENFORCE` | `off` (default): monitor only. `container`: also block what policy.yaml does not allow (cgroup v2, kernel 5.15+ with BTF). `host`: the same as a systemd service; after `docker compose up -d` run `sudo make enforcer-install`, and again after every image update |
 | `MIN_SEVERITY` | `info` (default) ... `critical` |
 | `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/secureos`, a git SHA) |
 | `APT_UPGRADE=0`, `BUILDER_IMAGE=golang:1.27-trixie` | Only when the build cannot reach deb.debian.org (or apt.postgresql.org for PostgreSQL) |
@@ -58,7 +58,7 @@ Do these steps in order. Do not skip the checks.
    - `executables`: every executable file in the image. Must match what the Dockerfile puts in `/rootfs`.
    - `writable`: every tmpfs and volume path the service writes to.
    - `network.listen`: ports it accepts traffic on. `connect`: containers / private addresses it calls (with ports). `egress`: internet destinations; `[]` if none.
-   - `on_violation`: optional. Default for `exec`, `file` and `network` is `{action: block, notify: true}`; blocking needs the `enforce` profile. Use `action: allow` (log only) while you learn what a service does, and `notify: false` only when asked to.
+   - `on_violation`: optional. Default for `exec`, `file` and `network` is `{action: block, notify: true}`; blocking needs `ENFORCE=container` or `host`. Use `action: allow` (log only) while you learn what a service does, and `notify: false` only when asked to.
    - Docker DNS (127.0.0.11) and replies on `listen` ports are always allowed; do not add them.
 5. **compose.yaml**: copy the `nginx` block, change names, set `base: service:base-static|base-glibc`, declare every writable path as `tmpfs` or a volume, put data stores on the `internal: true` network. Add a commented-out block to the top `compose.yaml` and a live one to `examples/full-stack/compose.yaml`.
 6. **CI**: add `{ image, base, dir }` to the `publish-services` matrix in `.github/workflows/images.yml` and the image to the matrix in `.github/workflows/scan.yml`.
@@ -71,11 +71,12 @@ make lint                      # hadolint, no findings
 make build                     # OS layer builds
 cd examples/full-stack && docker compose up -d --build --wait && cd -   # every service healthy; build includes harden-check
 make policy-check              # every policy.yaml + host.yaml + samples valid
-make example-status            # your service: Hardening all [ OK ], no [WARN] under Policy (docker-proxy WARNs are expected)
+make example-status            # your service: Hardening all [ OK ], no [WARN] under Policy
 make smoke                     # example answers on 127.0.0.1:8080
 make test-logging              # 12 OK lines, "Log output test: all passed"
 make test-unit                 # sentinel unit tests
 make test-enforce              # "Enforcement test: all passed" and "Example under enforcement: all passed" (needs a kernel that lets eBPF programs load)
+make test-enforce-host         # the same with the enforcer as a systemd service (needs sudo; installs and removes it)
 make scan                      # no fixable HIGH/CRITICAL (needs network)
 ```
 
@@ -106,9 +107,10 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | `policy` service exits 1, sentinel does not start | Invalid `policy.yaml`. The log (`docker compose logs policy`) names the file and field. |
 | `apt-get update` fails during build | No access to deb.debian.org: `APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie`. |
 | Falco: `unable to configure the libpman state` | The environment does not allow eBPF (some VMs, containers, CI). Run Falco on a regular Linux host. |
-| A service fails with `Operation not permitted` under the `enforce` profile | Its policy is missing a real behaviour. The `detection.policy_violation` event names the path or destination; confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
+| A service fails with `Operation not permitted` with `ENFORCE=container` or `host` | Its policy is missing a real behaviour. The `detection.policy_violation` event names the path or destination; confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
 | `agent.enforcer_degraded` | The kernel refused some checks (lockdown, no BTF, old kernel). The event and `make status` name them; the others stay in force. |
-| docker-proxy: `Address family not supported` | Host without IPv6: keep `DISABLE_IPV6: 1`. |
+| `agent.enforcer_silent`, or `status` says "no current report" | The enforcer does not run or cannot reach sentinel: `docker compose logs enforcer`; with `ENFORCE=host`, `systemctl status hardbase-enforcer` (was `make enforcer-install` run?). |
+| `open .../os/sentinel/enforcer/<x>.yaml: no such file` | `ENFORCE` must be `off`, `container` or `host`. |
 | Falco alert storm from one service | The policy is missing a real behaviour. Check the alert's `dest`/`file`/`exe`, confirm it is legitimate, add it to `policy.yaml`, `make policy`. |
 
 ## Where things are
@@ -121,5 +123,6 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `hostpolicy.go`, `status.go` |
 | Blocking: kernel checks, loader, `on_violation` | `os/sentinel/bpf/enforce.bpf.c`, `os/sentinel/src/enforce.go`, `violation.go`; test in `tests/enforce/` |
+| How the enforcer runs (`ENFORCE`), host installer, reports to sentinel | `os/sentinel/enforcer/`, `os/sentinel/src/report.go` |
 | Build-time check | `os/tools/harden-check.sh` |
 | Vulnerability scan and its coverage check | `os/tools/scan-image.sh` |

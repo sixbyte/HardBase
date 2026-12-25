@@ -102,7 +102,7 @@ rule-per-step mapping (confirmed-live vs rule-validated), and the SIEM path are 
 docker compose up -d
 ```
 
-This builds the minimal OS images and starts `sentinel`. No application runs yet: the
+This builds the minimal OS images and starts the monitoring (`enforcer` and `sentinel`). No application runs yet: the
 repository top is the OS layer only.
 
 To try a complete stack (nginx → web app → PostgreSQL / Redis):
@@ -124,9 +124,7 @@ privileged container.
 flowchart LR
     subgraph host["Docker host"]
         sock[("/var/run/docker.sock")]
-        subgraph monitor["network: monitor (internal)"]
-            proxy["docker-socket-proxy<br/>GET only: events, containers, networks"]
-        end
+        enforcer["enforcer<br/>container or host service"]
         sentinel["sentinel<br/>(base-static)"]
         falco["Falco (optional)<br/>eBPF, privileged"]
         subgraph frontend["network: frontend"]
@@ -142,8 +140,10 @@ flowchart LR
     nginx -->|"/app/"| web
     web --> db
     web --> redis
-    sock -. read-only .-> proxy
-    proxy -->|"Docker events + inspect"| sentinel
+    sock -. "events, inspect" .-> enforcer
+    enforcer -->|"events, state"| sentinel
+    enforcer -. "blocks what the policy<br/>does not allow (optional)" .-> frontend
+    enforcer -.-> backend
     falco -->|"alerts over HTTP :2801/falco"| sentinel
     sentinel -->|"JSON Lines"| stdout["stdout<br/>docker compose logs"]
     sentinel -->|"RFC 5424"| syslog["syslog / SIEM"]
@@ -151,7 +151,7 @@ flowchart LR
 ```
 
 - Every application container runs from a minimal HardBase image with no shell, read-only root, no capabilities and a non-root user.
-- sentinel never touches the Docker socket. It reads events through docker-socket-proxy, which refuses anything but `GET`.
+- sentinel, which talks to the outside, never touches the Docker socket. The enforcer reads Docker, reports to sentinel and accepts no connection from anywhere.
 - The `backend` network is `internal`, so databases cannot reach the internet even if compromised.
 - Detections and container start/stop events go to every configured output at once.
 
@@ -161,15 +161,15 @@ How a detection travels:
 sequenceDiagram
     participant A as Attacker / operator
     participant D as Docker engine
-    participant P as docker-socket-proxy
+    participant E as enforcer
     participant S as sentinel
     participant F as Falco (optional)
     participant L as syslog / SIEM
     A->>D: docker exec nginx sh
     D-->>A: fails: no shell in the image
-    D->>P: event exec_create "sh"
-    P->>S: event stream
-    S->>S: health check? sentinel status? otherwise detection
+    D->>E: event exec_create "sh"
+    E->>E: health check? sentinel status? otherwise detection
+    E->>S: detection.container_exec
     S->>L: detection.container_exec (high)
     Note over F: kernel level, if enabled
     F->>S: unexpected process / write / connection
@@ -180,9 +180,9 @@ sequenceDiagram
 
 | Path | Contents |
 | --- | --- |
-| `compose.yaml` | The OS layer (minimal images + sentinel), with commented-out blocks for nginx, PostgreSQL, Redis and a sample web app |
+| `compose.yaml` | The OS layer (minimal images + sentinel + enforcer), with commented-out blocks for nginx, PostgreSQL, Redis and a sample web app |
 | `os/base-static/`, `os/base-glibc/` | The minimal OS images |
-| `os/sentinel/` | The monitoring agent (Go) |
+| `os/sentinel/` | sentinel and the enforcer (one Go program); `enforcer/` holds its settings per `ENFORCE` value and the host installer |
 | `os/tools/` | Build helpers: `collect.sh` copies executables plus their shared libraries, `harden-check.sh` is the build-time check |
 | `services/` | Hardened service definitions: `nginx`, `postgres`, `redis`, `sample-web` |
 | `templates/` | Dockerfile templates for your own services |
@@ -363,10 +363,11 @@ These detections need Falco (`docker compose --profile falco up -d`). After edit
 ## Blocking what the policy does not allow
 
 ```sh
-docker compose --profile enforce up -d
+echo ENFORCE=container >> .env
+docker compose up -d
 ```
 
-With the `enforce` profile the kernel refuses what a service's `policy.yaml` does not allow, before it happens, and sentinel reports it. A server process that has been taken over can then still do only what its policy permits: it cannot start another program, create a file elsewhere or open a connection the service never makes.
+The kernel then refuses what a service's `policy.yaml` does not allow, before it happens, and sentinel reports it. A server process that has been taken over can then still do only what its policy permits: it cannot start another program, create a file elsewhere or open a connection the service never makes.
 
 `on_violation` sets the response for each kind of violation. Without it, everything is blocked and notified:
 
@@ -391,11 +392,25 @@ on_violation:
 
 Attempts that the image already stops, such as `/bin/sh` or a write to the read-only root, are reported as well.
 
+### Container or host service
+
+`ENFORCE` in `.env` selects how the enforcer runs. sentinel, the policies and the events are the same in every case:
+
+| `ENFORCE` | Runs as | Blocks | Set up |
+| --- | --- | --- | --- |
+| `off` (default) | container without kernel privileges | no, only monitors | `docker compose up -d` |
+| `container` | container | yes | `docker compose up -d` |
+| `host` | systemd service | yes | `docker compose up -d`, then `sudo make enforcer-install` |
+
+The host service keeps blocking while Docker restarts or after `docker compose down`, and no `docker` command stops it. In exchange it is installed on every server as root, and updated there: run `sudo make enforcer-install` again after new images. It opens no port. To go back, run `sudo make enforcer-uninstall`, change `ENFORCE` and run `docker compose up -d`.
+
+Coming from a version with `docker-proxy` or `--profile enforce`: set `ENFORCE` (the profile no longer exists) and run `docker compose up -d --remove-orphans` once.
+
 It needs cgroup v2 and a kernel 5.15+ with BTF (the default on current Ubuntu, Debian and RHEL). Falco is not required. `make status` shows whether each check works on the host and which policies are in force; `make test-enforce` tests blocking, allowing and notification end to end. Limits and details: [policies/README.md](policies/README.md#blocking-and-notification-on_violation).
 
 ## Security monitoring and log output
 
-sentinel runs with the OS layer and reports these events:
+sentinel runs with the OS layer and sends these events:
 
 | Event | Severity | Source |
 | --- | --- | --- |
@@ -404,11 +419,13 @@ sentinel runs with the OS layer and reports these events:
 | `detection.hardening_violation`: a HardBase image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
 | `detection.runtime`: anything outside the service policy (process, write, listening port, internal connection, internet connection), failed command execution, fileless execution, credential read, privileged syscall | warning to critical | Falco (optional) |
 | `detection.policy_violation`: something outside the service policy, with `action` (`blocked` / `allowed`) and `blocked_by` (`policy` / `image`) | medium to critical | Enforcer (optional) |
-| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` | info to high | Enforcer (optional) |
-| `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info to medium | sentinel |
+| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` / `recovered` | info to high | Enforcer |
+| `agent.enforcer_silent`: no report from the enforcer for 90 seconds, so containers are not monitored | high | sentinel |
+| `agent.docker_disconnected` | medium | Enforcer |
+| `agent.start` / `stop` / `heartbeat` | info to low | sentinel |
 | `audit.status_viewed`: someone ran `sentinel status` | info | Docker events |
 
-sentinel reads Docker only through `docker-socket-proxy`, which allows `GET` requests for events, containers and networks and nothing else.
+sentinel has no access to Docker. The enforcer holds the Docker socket, which amounts to root on the host, so it accepts no connection: it only sends to sentinel. Its code only reads events, containers and networks, and leaves out environment variables, which may hold secrets.
 
 Configure destinations with environment variables, for example in a `.env` file next to `compose.yaml`:
 
@@ -488,7 +505,7 @@ Example (abridged):
 
 | Section | Where the information comes from |
 | --- | --- |
-| Hardening | The container's runtime settings (`docker inspect`): user, read-only root, capabilities, `no-new-privileges`, privileged, host namespaces, Docker socket, seccomp, AppArmor, limits |
+| Hardening | The container's runtime settings (`docker inspect`, reported by the enforcer at every change and every 30 seconds): user, read-only root, capabilities, `no-new-privileges`, privileged, host namespaces, Docker socket, seccomp, AppArmor, limits |
 | Build check | Label `io.hardbase.hardened=passed`, set only in the final stage after `harden-check.sh` succeeded |
 | Processes | `executables` of the service's `policy.yaml`, the same list `harden-check.sh` checked at build time |
 | Policy | The service's `policy.yaml` (listen, connect, egress), plus notes where the running container differs: an exposed port or writable mount the policy does not list, or a container the network can reach but the policy does not allow |
@@ -496,7 +513,7 @@ Example (abridged):
 | Network | Networks (internal or with egress), published ports, listening ports and which containers share a network |
 | Detection | The sentinel rules and, when the `falco` profile is running, the Falco rules that apply to the container |
 
-`status` only reads. Running it with `docker compose exec` is recorded as an `audit.status_viewed` event (info) instead of an exec detection, so viewing the status is still visible in your SIEM. Third-party images such as docker-socket-proxy are listed with basic checks; its `root` user and Docker socket are expected and shown as `WARN`.
+`status` only reads. Running it with `docker compose exec` is recorded as an `audit.status_viewed` event (info) instead of an exec detection, so viewing the status is still visible in your SIEM. The enforcer's `root` user and Docker socket are expected and marked as such. Third-party images are listed with basic checks.
 
 ## Staying up to date
 
@@ -549,6 +566,8 @@ Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repos
 | `make test-logging` | Log output test |
 | `make policy` / `make policy-check` | Recompile service policies (and reload Falco) / validate every policy |
 | `make test-enforce` | Test that violations are blocked, allowed and notified as configured |
+| `make test-enforce-host` | The same with the enforcer as a host service (installs and removes it; needs sudo) |
+| `sudo make enforcer-install` / `sudo make enforcer-uninstall` | Install or update / remove the host service (`ENFORCE=host`) |
 | `make status` / `make example-status` | Security status of every running container (`ARGS="--json"` or service names) |
 
 ## Roadmap

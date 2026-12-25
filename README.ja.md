@@ -100,7 +100,7 @@ eBPF プローブが必要で、**今回のテスト環境では起動できな�
 docker compose up -d
 ```
 
-最小OSイメージをビルドし、`sentinel` を起動します。アプリはまだ動きません。リポジトリのトップは
+最小OSイメージをビルドし、監視（`enforcer` と `sentinel`）を起動します。アプリはまだ動きません。リポジトリのトップは
 OS レイヤーだけです。
 
 フルスタック（nginx → Web アプリ → PostgreSQL / Redis）を試す場合：
@@ -121,9 +121,7 @@ curl http://127.0.0.1:8080/app/    # サンプル Web アプリへのプロキ�
 flowchart LR
     subgraph host["Docker ホスト"]
         sock[("/var/run/docker.sock")]
-        subgraph monitor["ネットワーク monitor（internal）"]
-            proxy["docker-socket-proxy<br/>GET のみ: events, containers, networks"]
-        end
+        enforcer["enforcer<br/>コンテナまたはホストのサービス"]
         sentinel["sentinel<br/>(base-static)"]
         falco["Falco（任意）<br/>eBPF・特権"]
         subgraph frontend["ネットワーク frontend"]
@@ -139,8 +137,10 @@ flowchart LR
     nginx -->|"/app/"| web
     web --> db
     web --> redis
-    sock -. 読み取り専用 .-> proxy
-    proxy -->|"Docker イベント + inspect"| sentinel
+    sock -. "イベント・inspect" .-> enforcer
+    enforcer -->|"イベント・状態"| sentinel
+    enforcer -. "ポリシー外の動作を<br/>遮断（任意）" .-> frontend
+    enforcer -.-> backend
     falco -->|"HTTP :2801/falco へアラート"| sentinel
     sentinel -->|"JSON Lines"| stdout["stdout<br/>docker compose logs"]
     sentinel -->|"RFC 5424"| syslog["syslog / SIEM"]
@@ -148,7 +148,7 @@ flowchart LR
 ```
 
 - アプリのコンテナはすべて最小の HardBase イメージで動きます。シェルなし、読み取り専用ルート、capabilities なし、非 root です。
-- sentinel は Docker ソケットに直接触れません。`GET` 以外を拒否する docker-socket-proxy 経由でイベントを読みます。
+- 外部と通信する sentinel は Docker ソケットに触れません。Docker を読むのは enforcer で、結果を sentinel に送ります。enforcer はどこからの接続も受け付けません。
 - `backend` ネットワークは `internal` なので、データベースが侵害されてもインターネットへ出られません。
 - 検知とコンテナの起動停止は、設定したすべての出力先へ同時に送られます。
 
@@ -158,15 +158,15 @@ flowchart LR
 sequenceDiagram
     participant A as 攻撃者 / 運用者
     participant D as Docker エンジン
-    participant P as docker-socket-proxy
+    participant E as enforcer
     participant S as sentinel
     participant F as Falco（任意）
     participant L as syslog / SIEM
     A->>D: docker exec nginx sh
     D-->>A: 失敗（イメージにシェルがない）
-    D->>P: イベント exec_create "sh"
-    P->>S: イベントストリーム
-    S->>S: ヘルスチェック? sentinel status? それ以外は検知
+    D->>E: イベント exec_create "sh"
+    E->>E: ヘルスチェック? sentinel status? それ以外は検知
+    E->>S: detection.container_exec
     S->>L: detection.container_exec (high)
     Note over F: 有効時はカーネルレベルで監視
     F->>S: 想定外のプロセス / 書き込み / 通信
@@ -177,9 +177,9 @@ sequenceDiagram
 
 | パス | 内容 |
 | --- | --- |
-| `compose.yaml` | OS レイヤー（最小イメージ + sentinel）。nginx・PostgreSQL・Redis・サンプル Web アプリのブロックをコメントアウトして収録 |
+| `compose.yaml` | OS レイヤー（最小イメージ + sentinel + enforcer）。nginx・PostgreSQL・Redis・サンプル Web アプリのブロックをコメントアウトして収録 |
 | `os/base-static/`, `os/base-glibc/` | 最小OSイメージ |
-| `os/sentinel/` | 監視エージェント（Go） |
+| `os/sentinel/` | sentinel と enforcer（1 つの Go プログラム）。`enforcer/` に `ENFORCE` の値ごとの設定と、ホスト版のインストーラーがある |
 | `os/tools/` | ビルド補助。`collect.sh` は実行ファイルと依存する共有ライブラリを集め、`harden-check.sh` はビルド時の硬化チェックを行う |
 | `services/` | 硬化済みのサービス定義：`nginx`、`postgres`、`redis`、`sample-web` |
 | `templates/` | 独自サービス用の Dockerfile ひな形 |
@@ -360,10 +360,11 @@ flowchart LR
 ## ポリシー外の動作を遮断する
 
 ```sh
-docker compose --profile enforce up -d
+echo ENFORCE=container >> .env
+docker compose up -d
 ```
 
-`enforce` プロファイルを有効にすると、サービスの `policy.yaml` で許可していない動作を、実行される前にカーネルが拒否し、sentinel が通知します。サーバのプロセスが乗っ取られても、できることはポリシーの範囲内に限られます。別のプログラムの起動、許可外の場所へのファイル作成、そのサービスが本来行わない通信はできません。
+有効にすると、サービスの `policy.yaml` で許可していない動作を、実行される前にカーネルが拒否し、sentinel が通知します。サーバのプロセスが乗っ取られても、できることはポリシーの範囲内に限られます。別のプログラムの起動、許可外の場所へのファイル作成、そのサービスが本来行わない通信はできません。
 
 違反の種類ごとの対応は `on_violation` で決めます。書かなければ、すべて遮断して通知します。
 
@@ -388,6 +389,20 @@ on_violation:
 
 `/bin/sh` の実行や読み取り専用ルートへの書き込みなど、イメージの硬化がすでに止めている試みも通知します。
 
+### コンテナで動かすか、ホストのサービスにするか
+
+enforcer の動かし方は `.env` の `ENFORCE` で選びます。sentinel、ポリシー、イベントはどれを選んでも同じです。
+
+| `ENFORCE` | 動かし方 | 遮断 | 導入 |
+| --- | --- | --- | --- |
+| `off`（既定） | カーネル関連の権限を持たないコンテナ | しない（監視のみ） | `docker compose up -d` |
+| `container` | コンテナ | する | `docker compose up -d` |
+| `host` | systemd サービス | する | `docker compose up -d` のあと `sudo make enforcer-install` |
+
+ホストのサービスは、Docker の再起動中や `docker compose down` のあとも遮断を続け、Docker の操作だけでは止められません。その代わり、サーバごとに root でのインストールと更新が必要です。イメージを更新したら `sudo make enforcer-install` をもう一度実行してください。ポートは開きません。元に戻すには、`sudo make enforcer-uninstall` を実行し、`ENFORCE` を変えて `docker compose up -d` を実行します。
+
+`docker-proxy` や `--profile enforce` があった版から更新する場合は、`ENFORCE` を設定し（プロファイルは廃止）、一度だけ `docker compose up -d --remove-orphans` を実行してください。
+
 cgroup v2 と、BTF 付きのカーネル 5.15 以降が必要です（現行の Ubuntu・Debian・RHEL は標準で対応）。Falco は不要です。`make status` で、各チェックがそのホストで機能しているか、どのポリシーが有効かを確認できます。`make test-enforce` は、遮断・許可・通知を通しでテストします。制限と詳細は [policies/README.md](policies/README.md#blocking-and-notification-on_violation) にあります。
 
 ## セキュリティ監視とログ出力
@@ -401,11 +416,13 @@ sentinel は OS レイヤーと一緒に起動し、次のイベントを出力�
 | `detection.hardening_violation`：HardBase イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
 | `detection.runtime`：サービスポリシー外の動作（プロセス、書き込み、待ち受けポート、内部通信、インターネットへの通信）、コマンド実行の失敗、ファイルレス実行、認証情報の読み取り、特権 syscall | warning〜critical | Falco（任意） |
 | `detection.policy_violation`：サービスポリシー外の動作。`action`（`blocked` / `allowed`）と `blocked_by`（`policy` / `image`）付き | medium〜critical | エンフォーサー（任意） |
-| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` | info〜high | エンフォーサー（任意） |
-| `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info〜medium | sentinel |
+| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` / `recovered` | info〜high | エンフォーサー |
+| `agent.enforcer_silent`：enforcer からの報告が 90 秒間なく、コンテナが監視されていない | high | sentinel |
+| `agent.docker_disconnected` | medium | エンフォーサー |
+| `agent.start` / `stop` / `heartbeat` | info〜low | sentinel |
 | `audit.status_viewed`：`sentinel status` が実行された | info | Docker イベント |
 
-sentinel は Docker に直接触れず、`docker-socket-proxy` 経由で読み取ります。このプロキシは events、containers、networks への `GET` だけを通します。
+sentinel は Docker にアクセスできません。Docker ソケットを持つのは enforcer です。このソケットはホストの root 権限に等しいため、enforcer は接続を一切受け付けず、sentinel へ送るだけです。プログラムが読むのは events、containers、networks だけで、秘密情報を含みうる環境変数は取り込みません。
 
 出力先は環境変数で設定します（`compose.yaml` と同じ場所の `.env` ファイルなど）。
 
@@ -485,7 +502,7 @@ make example-status                                 # フルスタックのサ�
 
 | 項目 | 情報の出どころ |
 | --- | --- |
-| Hardening（硬化状況） | コンテナの実行時設定（`docker inspect`）：ユーザー、読み取り専用ルート、capabilities、`no-new-privileges`、特権、ホストの名前空間、Docker ソケット、seccomp、AppArmor、リソース上限 |
+| Hardening（硬化状況） | コンテナの実行時設定（`docker inspect`。変化のたびと 30 秒ごとに enforcer が報告）：ユーザー、読み取り専用ルート、capabilities、`no-new-privileges`、特権、ホストの名前空間、Docker ソケット、seccomp、AppArmor、リソース上限 |
 | Build check（ビルド時チェック） | ラベル `io.hardbase.hardened=passed`。`harden-check.sh` に合格した後の final ステージでのみ付与 |
 | Processes（許可プロセス） | サービスの `policy.yaml` の `executables`。ビルド時に `harden-check.sh` が検査したものと同じ一覧 |
 | Policy（ポリシー） | サービスの `policy.yaml`（listen、connect、egress）と、実際のコンテナとの差分（ポリシーにない公開ポートや書き込み可能なマウント、ネットワーク上は到達できるがポリシーで許可していないコンテナ） |
@@ -493,7 +510,7 @@ make example-status                                 # フルスタックのサ�
 | Network（通信） | 所属ネットワーク（internal か外部通信可か）、公開ポート、待ち受けポート、同じネットワークにいて通信できるコンテナ |
 | Detection（検知条件） | sentinel のルールと、`falco` プロファイル起動時はそのコンテナに適用される Falco のルール |
 
-`status` は読み取りだけを行います。`docker compose exec` での実行は exec 検知ではなく `audit.status_viewed`（info）として記録されるので、状況を閲覧したこと自体も SIEM で追えます。docker-socket-proxy のようなサードパーティのイメージは基本的なチェックのみで表示され、`root` ユーザーと Docker ソケットは想定どおりのため `WARN` と表示されます。
+`status` は読み取りだけを行います。`docker compose exec` での実行は exec 検知ではなく `audit.status_viewed`（info）として記録されるので、状況を閲覧したこと自体も SIEM で追えます。enforcer の `root` ユーザーと Docker ソケットは想定どおりで、その旨が表示されます。サードパーティのイメージは基本的なチェックのみで表示されます。
 
 ## 最新の状態を保つ
 
@@ -546,6 +563,8 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make test-logging` | ログ出力テスト |
 | `make policy` / `make policy-check` | サービスポリシーの再コンパイル（と Falco の再読み込み）／全ポリシーの検証 |
 | `make test-enforce` | 違反が設定どおりに遮断・許可・通知されるかのテスト |
+| `make test-enforce-host` | ホストのサービスとして動かした場合の同じテスト（導入して削除する。sudo が必要） |
+| `sudo make enforcer-install` / `sudo make enforcer-uninstall` | ホストのサービス（`ENFORCE=host`）の導入・更新／削除 |
 | `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
 
 ## ロードマップ
