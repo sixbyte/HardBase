@@ -114,7 +114,7 @@ curl http://127.0.0.1:8080/        # static page served by nginx
 curl http://127.0.0.1:8080/app/    # proxied to the sample web app
 ```
 
-Requirements: Linux, Docker Engine 24+ with Compose v2.24+, `make`, `curl`. Falco (optional,
+Requirements: Linux, Docker Engine 24+ with Compose v2.24.7+, `make`, `curl`. Falco (optional,
 for kernel-level detections) also needs a kernel with eBPF/BTF (5.8+) and permission to run a
 privileged container.
 

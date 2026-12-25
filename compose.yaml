@@ -135,7 +135,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - policy:/etc/hardbase/policies:ro
-    networks: [monitor]
+    networks:
+      monitor: {}
     depends_on:
       policy: { condition: service_completed_successfully }
       sentinel: { condition: service_started }

@@ -17,7 +17,7 @@ Users only run `docker compose up -d`. Keep it that way: every setup step must w
 
 ## Task 1: set up a server
 
-Requirements: Linux, Docker Engine 24+ with Compose v2.24+, `make`, `curl`.
+Requirements: Linux, Docker Engine 24+ with Compose v2.24.7+, `make`, `curl`.
 Falco (optional, needed for policy detections) also needs a kernel with eBPF/BTF (5.8+) and permission to run a privileged container.
 
 ```sh

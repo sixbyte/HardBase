@@ -112,7 +112,7 @@ curl http://127.0.0.1:8080/        # nginx が配信する静的ページ
 curl http://127.0.0.1:8080/app/    # サンプル Web アプリへのプロキシ
 ```
 
-要件：Linux、Docker Engine 24+（Compose v2.24+）、`make`、`curl`。Falco（任意、カーネルレベルの
+要件：Linux、Docker Engine 24+（Compose v2.24.7+）、`make`、`curl`。Falco（任意、カーネルレベルの
 検知に必要）には、eBPF/BTF 対応のカーネル（5.8+）と特権コンテナを起動できる権限も必要です。
 
 ## 仕組み
