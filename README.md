@@ -43,6 +43,8 @@ those tools and watches for the attempt.**
   listen on and connect to. The same file fails the build on surprises and becomes Falco
   rules that report anything outside it — an nginx that suddenly dials out, a write where
   there should be none.
+- **Docker Compose or Kubernetes.** The same images and the same `policy.yaml` files run on
+  [both](#running-on-kubernetes). On Kubernetes the policies also become NetworkPolicies.
 - **One monitoring agent → your SIEM.** `sentinel` reports container start/stop, `exec` into
   containers, hardening violations and (optionally) Falco kernel-level detections to stdout,
   syslog (RFC 5424) and SIEM webhooks.

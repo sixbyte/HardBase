@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>HardBase</title>
-<meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black page with one orange accent.">
-<meta name="description" content="自作マイクロサービスのための、最小構成で堅牢なコンテナ用ベースOS。監視を備え、SIEMへ通知します。nginx・PostgreSQL・Redisのサンプル付き。">
+<meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, see which connections Kubernetes lets through and build a policy. Dark green-black page with one orange accent.">
+<meta name="description" content="自作マイクロサービスのための、最小構成で堅牢なコンテナ用ベースOS。監視を備え、SIEMへ通知します。DockerとKubernetesに対応。nginx・PostgreSQL・Redisのサンプル付き。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://sixbyte.github.io/HardBase/ja/">
@@ -27,7 +27,7 @@
 <section class="band hero"><div>
   <div class="lead">
     <h1>攻撃者が使える道具を、残さないコンテナ。</h1>
-    <p>HardBaseは、自作マイクロサービスのための、シェルもパッケージマネージャもない最小構成のベースOSです。すべてのコンテナを監視し、サービスに必要のない動作を遮断することもできます。nginx・PostgreSQL・Redisの構成もサンプルとして付属します。</p>
+    <p>HardBaseは、自作マイクロサービスのための、シェルもパッケージマネージャもない最小構成のベースOSです。すべてのコンテナを監視し、サービスに必要のない動作を遮断することもできます。Docker ComposeでもKubernetesでも動き、nginx・PostgreSQL・Redisの構成もサンプルとして付属します。</p>
     <div class="row"><a class="btn" href="manual.html">マニュアルを読む</a><a class="btn line" href="#try">攻撃を試してみる</a></div>
   </div>
   <div class="field">
@@ -65,12 +65,28 @@
 
 <section class="band" id="map-section">
   <div class="head"><h2>全体の構成</h2>
-  <p>リポジトリに付属するサンプルの構成です。Webアプリの位置に、自作のサービスを置けます。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
+  <p>リポジトリに付属するサンプルを、Docker Composeで動かしたときの構成です。Webアプリの位置に、自作のサービスを置けます。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
   <div class="map">
     <div><div class="seg" id="flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="attack">遮断された攻撃</button><button type="button" data-f="exec">docker execの実行</button></div></div>
     <div id="map"></div>
     <ol class="steps" id="steps"></ol>
   </div>
+</section>
+
+<section class="band deep" id="kubernetes">
+  <div class="head"><h2>同じイメージが、Kubernetesでも動く</h2>
+  <p><code>policy.yaml</code>からNetworkPolicyを生成するため、各Podが接続できるのは、ポリシーに書いたサービスだけです。接続元を選ぶと、どの通信が通るかがわかります。</p></div>
+  <div class="net">
+    <div><h3>接続元</h3><div class="seg" id="from" role="group" aria-label="接続元"></div></div>
+    <div class="wires" id="wires" aria-live="polite"></div>
+  </div>
+  <p class="small">サンプル構成のルールです。PostgreSQLとRedisから逆向きに接続する3通りを除き、CIがKubernetesのテスト用クラスタで実際に試しています。NetworkPolicyに対応したネットワークプラグインが必要です。図では省いていますが、nginxとWebアプリにはDNSの名前解決も許可しています。</p>
+  <div class="facts">
+    <div><h3>弱い設定のPodは拒否</h3><p>rootで動くPod、ルートファイルシステムに書き込めるPod、サービスアカウントのトークンを持つPodを、APIサーバが拒否します。</p></div>
+    <div><h3>監視用のPodを各ノードに1つ</h3><p>コンテナの起動と停止、弱い設定、ポリシーにない動作を、syslogやSIEMへ通知します。</p></div>
+    <div><h3>遮断は1行で有効に</h3><p>既定では通知だけを行います。遮断用のコンポーネントを加えると、ポリシーにない動作をカーネルが拒否します。</p></div>
+  </div>
+  <div class="row" style="margin-top:36px"><a class="btn" href="manual.html#kubernetes">Kubernetesで動かす手順</a></div>
 </section>
 
 <section class="band bone" id="policy">
@@ -98,18 +114,22 @@
   <div class="limits">
     <div><h3>最初の侵入は防げません</h3><p>nginxやアプリの脆弱性は、HardBase上でも悪用される可能性があります。制限するのは、その後の行動です。</p></div>
     <div><h3>許可した動作の善悪は判断しません</h3><p>Webアプリに侵入した攻撃者は、データベースへの問い合わせなど、アプリに許可された操作を行えます。</p></div>
-    <div><h3>遮断は、有効にするまで働きません</h3><p>既定では監視だけを行います。有効にしても、コンテナの起動直後はカーネルの検査が間に合わず、イメージとコンテナ設定だけで守ります。</p></div>
+    <div><h3>遮断は、有効にするまで働きません</h3><p>既定では監視だけを行います。Dockerでは、有効にしても、コンテナの起動直後はカーネルの検査が間に合わず、イメージとコンテナ設定だけで守ります。</p></div>
     <div><h3>DNSに隠したデータの流出は検知しません</h3><p>Docker経由の名前解決は常に許可するため、DNSトンネリングは見つけられません。</p></div>
   </div>
   <p style="margin-top:36px"><a href="manual.html#limits">制限と未検証の環境の一覧</a></p>
 </section>
 
 <section class="band" id="start"><div class="start">
-  <div><h2>Linuxサーバで試す</h2><p>Docker Engine 24以降と、Compose 2.24.7以降が必要です。初回はイメージをビルドし、完了するとサンプル一式が8080番ポートで応答します。</p><div class="row"><a class="btn" href="manual.html#install">導入手順</a></div></div>
-  <div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+  <div><h2>DockerかKubernetesで試す</h2><p>Dockerの場合は、Linuxサーバ、Docker Engine 24以降、Compose 2.24.7以降が必要です。初回はイメージをビルドし、完了するとサンプル一式が8080番ポートで応答します。</p><p>Kubernetesの場合は、公開済みのイメージを使うため、ビルドは不要です。先に必要な環境を確認してください。</p><div class="row"><a class="btn" href="manual.html#install">Dockerの手順</a><a class="btn line" href="manual.html#kubernetes">Kubernetesの手順</a></div></div>
+  <div class="ways"><h3>Docker Composeの場合</h3><div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
 cd HardBase/examples/full-stack
 docker compose up -d
 curl http://127.0.0.1:8080/app/</pre></div>
+  <h3>Kubernetes 1.35以降の場合</h3><div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+kubectl apply -k k8s/overlays/ghcr
+k8s/create-secrets.sh</pre></div></div>
 </div></section>
 </main>
 <footer class="foot"><div><p>HardBaseは、Apache License 2.0で公開しているオープンソースです。イメージに含まれるソフトウェアには、それぞれのライセンスが適用されます。</p><a href="manual.html">マニュアル</a><a href="https://github.com/sixbyte/HardBase">ソースコード</a><a href="../index.html" lang="en">English</a></div></footer>

@@ -42,6 +42,8 @@ SIEM へ送ります。
 - **サービスごとのポリシー。** 1 つの `policy.yaml` に、実行・書き込み・待ち受け・通信してよい
   範囲を書きます。同じファイルが、想定外があればビルドを失敗させ、それ以外の動作を検知する Falco
   ルールになります（突然外へ通信し始めた nginx、あってはならない書き込み、など）。
+- **Docker Compose でも Kubernetes でも。** 同じイメージと同じ `policy.yaml` を[どちらでも](#kubernetes-で動かす)
+  使えます。Kubernetes では、ポリシーから NetworkPolicy も生成します。
 - **監視エージェント 1 つ → あなたの SIEM へ。** `sentinel` が、コンテナの起動停止、コンテナへの
   `exec`、硬化違反、（任意で）Falco によるカーネルレベルの検知を、stdout・syslog（RFC 5424）・
   SIEM の Webhook へ出力します。
