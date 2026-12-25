@@ -1,0 +1,20 @@
+# ENFORCE=container: also refuses what policy.yaml does not allow (programs, file writes,
+# connections) as `on_violation` says. It loads eBPF checks into the kernel, so it gets the
+# capabilities below, but it is not privileged.
+services:
+  enforcer:
+    command: ["enforce", "-mode", "container"]
+    cap_add: [BPF, PERFMON, NET_ADMIN, SYS_PTRACE]   # load and attach the checks; look into containers
+    labels:
+      hardbase.allow-caps: "BPF,PERFMON,NET_ADMIN,SYS_PTRACE"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined        # Docker's default profile denies /sys/fs/bpf and /proc/<pid>/root
+    pid: host
+    cgroup: host
+    volumes:
+      - /sys/fs/bpf:/sys/fs/bpf                       # keeps the checks in force if this container crashes
+      - /sys/kernel/security:/sys/kernel/security:ro  # which kernel security modules are active
+    networks: [egress]   # resolves the host names in network.egress
+networks:
+  egress: {}

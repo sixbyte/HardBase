@@ -1,0 +1,5 @@
+# ENFORCE=host: the enforcer runs as a systemd service instead of a container.
+# Install it with `sudo make enforcer-install` (os/sentinel/enforcer/install.sh).
+services:
+  enforcer:
+    scale: 0

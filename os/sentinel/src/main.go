@@ -1,10 +1,10 @@
 // hardbase-sentinel: the HardBase monitoring agent.
 //
-//	sentinel run          start monitoring (default): Docker events and Falco alerts to syslog / SIEM
+//	sentinel run          start monitoring (default): events of the enforcer and Falco to syslog / SIEM
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
 //	sentinel status       print the security status of every running container (--json, or service names)
-//	sentinel enforce      block or allow what leaves a service's policy (eBPF; needs the `enforce` profile)
+//	sentinel enforce      watch Docker, and block what leaves a service's policy (-mode observe | container | host)
 //	sentinel policy      check or compile service policies (policy.yaml) into Falco rules
 //	sentinel healthcheck  health check (for images without a shell)
 package main
@@ -77,8 +77,10 @@ func run() error {
 
 	// Endpoint for Falco alerts, and the health check
 	mux := http.NewServeMux()
-	mux.Handle("/falco", falcoHandler(d, cachedPolicies(5*time.Second)))
+	mux.Handle("/falco", falcoHandler(d, cachedPolicies(5*time.Second, policyDirEnv)))
 	mux.Handle("/enforcer", enforcerHandler(d))
+	state := &stateStore{out: d, last: time.Now()}
+	mux.Handle("/state", state)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	srv := &http.Server{Addr: envOr("SENTINEL_LISTEN", ":2801"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -87,17 +89,8 @@ func run() error {
 		}
 	}()
 
-	// Docker event monitoring
-	if host := envOr("DOCKER_HOST", "unix:///var/run/docker.sock"); host != "none" {
-		dc, err := newDockerClient(host)
-		if err != nil {
-			return err
-		}
-		w := &Watcher{dc: dc, out: d, cache: map[string]*containerInfo{},
-			prefixes: strings.Split(envOr("HARDBASE_IMAGE_PREFIXES", "hardbase/"), ",")}
-		w.ScanRunning(ctx)
-		go w.Run(ctx)
-	}
+	// The enforcer reads Docker and reports here; its silence is worth an alert
+	go state.watch(ctx)
 
 	// Heartbeat: lets the SIEM alert when sentinel goes silent
 	hb, _ := time.ParseDuration(envOr("HEARTBEAT_INTERVAL", "1h"))

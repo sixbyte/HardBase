@@ -1,0 +1,5 @@
+# ENFORCE=off (default): the enforcer only watches Docker and reports to sentinel. It blocks
+# nothing and gets no kernel privileges.
+services:
+  enforcer:
+    command: ["enforce", "-mode", "observe"]

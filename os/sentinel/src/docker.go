@@ -5,19 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // DockerClient is a read-only Docker Engine API client.
-// In production it goes through docker-socket-proxy (GET on events / containers only).
+// Only the enforcer has one. It has no method that changes anything, and reads only the fields of
+// containerInfo: environment variables, which may hold secrets, never leave Docker.
 type DockerClient struct {
 	base   string
 	client *http.Client
@@ -139,13 +137,14 @@ func (c *DockerClient) listRunning(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// Watcher follows Docker events and emits start/stop logs and detections.
+// Watcher turns Docker events into start/stop logs and detections. It runs inside the enforcer.
 type Watcher struct {
 	dc       *DockerClient
 	out      *Dispatcher
 	prefixes []string // image name prefixes treated as HardBase-managed
 	mu       sync.Mutex
 	cache    map[string]*containerInfo
+	events   chan dockerEvent
 }
 
 func (w *Watcher) managed(image string) bool {
@@ -187,36 +186,16 @@ func shortID(id string) string {
 	return id
 }
 
-// Run subscribes to the event stream and resumes from the last event time after a disconnect.
+// Run handles events in their own goroutine, so that reporting never delays putting a policy in force.
 func (w *Watcher) Run(ctx context.Context) {
-	since := strconv.FormatInt(time.Now().Unix(), 10)
-	backoff := time.Second
-	for ctx.Err() == nil {
-		last, err := w.stream(ctx, since)
-		if last != "" {
-			since = last
-			backoff = time.Second
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		slog.Warn("docker event stream ended, reconnecting", "err", err, "in", backoff)
-		ev := newEvent("agent", "agent.docker_disconnected", SevMedium, "sentinel", "Lost the Docker event stream; reconnecting")
-		ev.Details = map[string]string{"error": fmt.Sprint(err)}
-		w.out.Emit(ev)
+	for {
 		select {
-		case <-time.After(backoff):
+		case ev := <-w.events:
+			w.handle(ctx, ev)
 		case <-ctx.Done():
 			return
 		}
-		if backoff < time.Minute {
-			backoff *= 2
-		}
 	}
-}
-
-func (w *Watcher) stream(ctx context.Context, since string) (string, error) {
-	return w.dc.events(ctx, since, func(ev dockerEvent) { w.handle(ctx, ev) })
 }
 
 // events reads container events until the stream ends and returns the time of the last one.
@@ -263,7 +242,12 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 		ev := newEvent("container_lifecycle", "container.start", SevInfo, "docker", "Container started: "+ref.Name)
 		ev.Container = ref
 		w.out.Emit(ev)
-		w.checkHardening(ctx, de.Actor.ID)
+		if ci, err := w.dc.inspect(ctx, de.Actor.ID); err == nil {
+			w.mu.Lock()
+			w.cache[de.Actor.ID] = ci
+			w.mu.Unlock()
+			w.checkHardening(ci)
+		}
 	case "stop":
 		ev := newEvent("container_lifecycle", "container.stop", SevInfo, "docker", "Container stopped: "+ref.Name)
 		ev.Container = ref
@@ -351,20 +335,13 @@ func isHealthcheck(ci *containerInfo, cmd string) bool {
 }
 
 // checkHardening verifies that a HardBase-managed container runs with the hardening policy.
-func (w *Watcher) checkHardening(ctx context.Context, id string) {
-	ci, err := w.dc.inspect(ctx, id)
-	if err != nil {
-		return
-	}
-	w.mu.Lock()
-	w.cache[id] = ci
-	w.mu.Unlock()
+func (w *Watcher) checkHardening(ci *containerInfo) {
 	if !w.managed(ci.Config.Image) {
 		return
 	}
 	var v []string
 	hc := ci.HostConfig
-	enforcer := isEnforcer(ci) // needs root and the host PID namespace to load and apply kernel checks
+	enforcer := isEnforcer(ci) // the one container that reads Docker and may load kernel checks
 	if hc.Privileged {
 		v = append(v, "privileged")
 	}
@@ -398,7 +375,7 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 		}
 	}
 	for _, m := range ci.Mounts {
-		if strings.HasSuffix(m.Source, "docker.sock") {
+		if strings.HasSuffix(m.Source, "docker.sock") && !enforcer {
 			v = append(v, "docker_socket_mounted")
 		}
 	}
@@ -418,18 +395,6 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 func isEnforcer(ci *containerInfo) bool {
 	return len(ci.Config.Entrypoint) == 1 && ci.Config.Entrypoint[0] == "/app/sentinel" &&
 		len(ci.Config.Cmd) > 0 && ci.Config.Cmd[0] == "enforce"
-}
-
-// ScanRunning checks the containers that are already running when sentinel starts.
-func (w *Watcher) ScanRunning(ctx context.Context) {
-	ids, err := w.dc.listRunning(ctx)
-	if err != nil {
-		slog.Warn("initial scan failed", "err", err)
-		return
-	}
-	for _, id := range ids {
-		w.checkHardening(ctx, id)
-	}
 }
 
 func envOr(k, def string) string {
