@@ -39,7 +39,8 @@ func main() {
 	if len(os.Args) > 1 { // started by exec-listed / exec-unlisted
 		return
 	}
-	time.Sleep(5 * time.Second) // the policy is in force shortly after the start event
+	delay, _ := time.ParseDuration(os.Getenv("DELAY")) // the policy is in force shortly after the start event
+	time.Sleep(delay)
 
 	result("exec-listed", exec.Command("/app/probe", "noop").Run())
 	result("exec-unlisted", exec.Command("/app/extra", "noop").Run())

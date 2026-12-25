@@ -61,5 +61,5 @@ grep -qE 'exec-listed|/app/probe noop' <<<"$received" && bad "a permitted action
 
 echo "==> Sample event"
 grep -F '[webhook]' <<<"$received" | head -1 | cut -c1-700
-[ "$fail" -eq 0 ] || { echo "Enforcement test: FAILED"; exit 1; }
+[ "$fail" -eq 0 ] || { echo "==> Enforcer log"; $C logs --no-log-prefix --timestamps enforcer | cut -c1-400 | tail -40; echo "Enforcement test: FAILED"; exit 1; }
 echo "Enforcement test: all passed"

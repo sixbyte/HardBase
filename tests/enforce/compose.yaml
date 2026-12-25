@@ -4,7 +4,7 @@ x-probe: &probe
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  environment: { PEER: log-receiver }
+  environment: { PEER: log-receiver, DELAY: "${PROBE_DELAY:-5s}" }
   networks: [monitor]
   restart: "no"
   tmpfs:
