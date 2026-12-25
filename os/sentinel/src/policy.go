@@ -383,11 +383,10 @@ const falcoRulesFile = "hardbase_policy_rules.yaml"
 
 func policyCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: sentinel policy check|compile [-o dir] [-host host.yaml] [-root prefix] <policy.yaml or dir>...")
+		return fmt.Errorf("usage: sentinel policy check|compile [-o dir] [-root prefix] <policy.yaml or dir>...")
 	}
 	fsAll := flag.NewFlagSet("policy "+args[0], flag.ContinueOnError)
 	outDir := fsAll.String("o", "", "output directory (compile)")
-	hostFile := fsAll.String("host", "", "host policy file (policies/host.yaml)")
 	root := fsAll.String("root", "", "path prefix to strip from source names, e.g. /src")
 	if err := fsAll.Parse(args[1:]); err != nil {
 		return err
@@ -400,18 +399,7 @@ func policyCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	var host *HostPolicy
-	if *hostFile != "" {
-		if host, err = loadHostPolicy(*hostFile); err != nil {
-			return err
-		}
-	}
 	if *root != "" {
-		if host != nil {
-			if r, err := filepath.Rel(*root, host.Source); err == nil && !strings.HasPrefix(r, "..") {
-				host.Source = r
-			}
-		}
 		for _, p := range ps {
 			if r, err := filepath.Rel(*root, p.Source); err == nil && !strings.HasPrefix(r, "..") {
 				p.Source = r
@@ -423,23 +411,17 @@ func policyCmd(args []string) error {
 		for _, p := range ps {
 			fmt.Printf("ok  %-12s %s\n", p.Image, p.Source)
 		}
-		if host != nil {
-			fmt.Printf("ok  %-12s %s (enabled: %v)\n", "host", host.Source, host.Enabled)
-		}
 		return nil
 	case "compile":
 		if *outDir == "" {
-			fmt.Print(generateFalco(ps) + generateHostFalco(host))
+			fmt.Print(generateFalco(ps))
 			return nil
 		}
 		j, _ := json.MarshalIndent(ps, "", "  ")
 		if err := writeAtomic(filepath.Join(*outDir, policyBundle), j); err != nil {
 			return err
 		}
-		if err := writeAtomic(filepath.Join(*outDir, falcoRulesFile), []byte(generateFalco(ps)+generateHostFalco(host))); err != nil {
-			return err
-		}
-		if err := writeHostBundle(*outDir, host); err != nil {
+		if err := writeAtomic(filepath.Join(*outDir, falcoRulesFile), []byte(generateFalco(ps))); err != nil {
 			return err
 		}
 		for _, p := range ps {

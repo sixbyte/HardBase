@@ -264,8 +264,6 @@ func status(args []string) error {
 		rep.Monitoring["enforcer"] += "; [WARN] " + strings.Join(enf.Missing, "; ")
 	}
 
-	rep.Monitoring["host"] = hostSummary(readHostBundle(envOr("HARDBASE_POLICY_DIR", "/etc/hardbase/policies")))
-
 	for _, ci := range infos {
 		name := displayName(ci)
 		if len(filter) > 0 && !matchesAny(ci, filter) {
@@ -549,7 +547,6 @@ func printReport(r StatusReport) {
 	fmt.Fprintf(w, "  Falco          : %s\n", r.Monitoring["falco"])
 	fmt.Fprintf(w, "  enforcer       : %s\n", r.Monitoring["enforcer"])
 	fmt.Fprintf(w, "  policies       : %s\n", r.Monitoring["policies"])
-	fmt.Fprintf(w, "  host           : %s\n", r.Monitoring["host"])
 	fmt.Fprintf(w, "  outputs        : %s (min severity %s)\n", r.Monitoring["outputs"], r.Monitoring["min_severity"])
 	total := 0
 	for _, c := range r.Containers {

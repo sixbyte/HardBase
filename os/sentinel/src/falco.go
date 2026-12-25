@@ -52,6 +52,11 @@ func falcoHandler(out *Dispatcher, policies func() map[string]*Policy) http.Hand
 			}
 			return ""
 		}
+		if f("container.id") == "host" {
+			// Falco's own rules also cover processes outside containers. HardBase watches containers only.
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		ev.Container = &ContainerRef{ID: f("container.id"), Name: f("container.name"), Image: f("container.image.repository")}
 		ev.Process = &ProcessRef{Cmdline: f("proc.cmdline"), User: f("user.name")}
 		ev.Details = map[string]string{"falco_time": a.Time, "tags": strings.Join(a.Tags, ",")}

@@ -13,7 +13,7 @@ x-probe: &probe
 
 services:
   policy:
-    command: ["policy", "compile", "-root", "/src", "-o", "/etc/hardbase/policies", "-host", "/src/policies/host.yaml", "/src/services", "/src/os/sentinel", "/src/enforce-test"]
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/hardbase/policies", "/src/services", "/src/os/sentinel", "/src/enforce-test"]
     volumes:
       - ./tests/enforce/policies:/src/enforce-test:ro
   log-receiver:
