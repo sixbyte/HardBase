@@ -499,9 +499,11 @@ func readPolicyBundle(dir string) map[string]*Policy {
 
 // policyFor finds the policy of an image like ghcr.io/x/hardbase/nginx:tag.
 func policyFor(m map[string]*Policy, image string) *Policy {
-	if m == nil {
-		return nil
-	}
+	return m[imageName(image)]
+}
+
+// imageName is the last part of an image reference, without tag and digest.
+func imageName(image string) string {
 	repo := image
 	if i := strings.LastIndex(repo, "@"); i >= 0 {
 		repo = repo[:i]
@@ -509,5 +511,5 @@ func policyFor(m map[string]*Policy, image string) *Policy {
 	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
 		repo = repo[:i]
 	}
-	return m[repo[strings.LastIndex(repo, "/")+1:]]
+	return repo[strings.LastIndex(repo, "/")+1:]
 }

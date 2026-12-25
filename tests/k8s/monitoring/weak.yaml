@@ -1,0 +1,7 @@
+# Runs a HardBase image without the hardening: sentinel must report the settings
+apiVersion: v1
+kind: Pod
+metadata: { name: weak, namespace: outside, labels: { app.kubernetes.io/name: weak } }
+spec:
+  terminationGracePeriodSeconds: 0
+  containers: [{ name: weak, image: "hardbase/sample-web:dev" }]

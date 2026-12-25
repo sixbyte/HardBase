@@ -88,7 +88,11 @@ What to know before you use it:
 
 - **The kernel checks need** cgroup v2 and a kernel 5.15+ with BTF. Without them the log says `agent.enforcer_failed` or `agent.enforcer_degraded`, and
   the rest of the table still works.
-- **The first seconds of a container are not checked.** Kubernetes reports a start about a second late.
+- **A policy is normally in force before the container's first program starts**, because the enforcer sees the runtime prepare the container. Nothing holds
+  the container back, though: on an overloaded node the first moments may go unchecked. If the enforcer cannot watch the cgroups of the pods, its log says so and
+  policies take effect about a second late.
+- **`connect` covers private addresses** (RFC 1918 and IPv6 ULA). Clusters that give pods or services other addresses, such as 100.64.0.0/10, see that traffic reported,
+  and blocked with blocking on, unless it is listed under `egress`.
 - **`kubectl exec` is not reported**, also when it fails because the image has no shell. Record it with the API server's audit log. A program outside
   the policy that it does start is reported.
 - **The enforcer is powerful.** It runs as root with `BPF`, `PERFMON`, `NET_ADMIN` and `SYS_PTRACE` and sees all processes of the node, but it is not privileged,
@@ -97,6 +101,23 @@ What to know before you use it:
 - Falco is not part of this setup.
 
 After editing a `policy.yaml`, run `make k8s-policy` and apply the overlay again: the monitoring pods restart with the new policies.
+
+### Blocking
+
+By default nothing is blocked. To enforce `policy.yaml` as its `on_violation` says (the default is to block), first run the monitoring for a while and
+make sure that it reports no legitimate behaviour. Then add this to `overlays/monitoring-ghcr/kustomization.yaml` and apply it again:
+
+```yaml
+components: [../../components/blocking]
+```
+
+A blocked program, file write, connection or port fails with "Operation not permitted", and the event says `"blocked_by":"policy"`.
+
+- **To stop blocking**, take the line out and apply the overlay again. Do this **before you delete the monitoring**: the checks deliberately outlive the enforcer
+  (pinned in `/sys/fs/bpf` of the node), so that running containers stay protected while it is updated or after a crash. Deleting the DaemonSet alone leaves them in force until the node restarts.
+- **A container that starts while no enforcer runs on its node is not covered** until the enforcer is back, for example during an update of the monitoring. NetworkPolicies apply all the time.
+- **All nodes switch together.** To try one node first, give the DaemonSet a `nodeSelector` in your own overlay.
+- The published sentinel image must include blocking on Kubernetes: a commit or version later than `aa6b32d`. Older ones refuse to start in this mode.
 
 ## Add a service
 
@@ -116,9 +137,10 @@ once. This set has no replication, backup or failover: use an operator or a mana
 `make build example-build test-k8s` creates a [kind](https://kind.sigs.k8s.io/) cluster, deploys `overlays/local`, tests it and deletes the
 cluster. It checks that the services answer, that traffic outside `policy.yaml` and to the internet is refused, that
 weaker pods are refused, that data survives a restart, and that the monitoring reports violations to syslog and a webhook without blocking them.
+Then it turns blocking on: violations fail, the services keep working, running containers stay protected while the enforcer is gone, and going back to reporting leaves nothing blocked.
 
 CI runs it on the versions listed in `.github/workflows/images.yml`, on amd64. Not tested yet, as of 25 December 2026: arm64, Amazon EKS and
-other managed clusters, network volumes (kind uses a directory on the node), pulling through the `ghcr` overlays, monitoring on several nodes, and monitoring with a container runtime other than containerd.
+other managed clusters, network volumes (kind uses a directory on the node), pulling through the `ghcr` overlays, monitoring and blocking on several nodes, and monitoring with a container runtime other than containerd.
 
 ### Amazon EKS
 

@@ -48,6 +48,8 @@ bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 
 tmp=$(mktemp -d)
 mkdir "$tmp/results"
+# On a normal node systemd has mounted this. The checks are kept there while the enforcer is replaced
+docker exec $cluster-control-plane sh -c 'mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf' || echo "no bpf filesystem"
 echo "==> Deploy the monitoring first, so that it sees the services start"
 cp -R k8s tests/k8s/monitoring "$tmp"
 docker run --rm --network none -v "$PWD":/src:ro hardbase/sentinel:dev policy bundle -root /src \
@@ -57,7 +59,12 @@ kubectl apply -f "$tmp/monitoring/receiver.yaml"
 kubectl -n outside wait --for=condition=Ready pod/log-receiver --timeout=60s
 kubectl apply -k "$tmp/monitoring"
 kubectl -n hardbase-system rollout status daemonset/hardbase-monitor --timeout=90s
-kubectl apply -f "$tmp/monitoring/probes.yaml"   # they wait 8 seconds; looked at below
+probe() { # $1=pod $2=image $3=when it starts to misbehave
+  sed "s/NAME/$1/; s/IMAGE/$2/; s/DELAY_/$3/" "$tmp/monitoring/probes.yaml" | kubectl apply -f -
+}
+# Looked at below. `probe-now` does not wait: its policy has to be known before it starts
+probe probe-block probe-block 5s; probe probe-quiet probe-quiet 5s; probe probe-now probe-block 0s
+kubectl apply -f "$tmp/monitoring/weak.yaml"
 
 echo "==> Deploy the services"
 kubectl apply -k k8s/overlays/local
@@ -157,7 +164,7 @@ answer "Redis" "v" "$got"
 echo "==> Monitoring"
 monitor() { kubectl -n hardbase-system "$1" daemonset/hardbase-monitor "${@:2}"; }
 kubectl -n outside debug other --image=$tools --container=dbg --profile=restricted -- sleep 1 >/dev/null 2>&1 || true
-kubectl -n outside wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-block pod/probe-quiet --timeout=60s >/dev/null
+kubectl -n outside wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-block pod/probe-quiet pod/probe-now --timeout=60s >/dev/null
 sleep 4   # the kubelet reports to the API server, the enforcer to sentinel, sentinel to the receiver
 received=$(kubectl -n outside logs log-receiver)
 logged=$(monitor logs -c sentinel)
@@ -209,7 +216,51 @@ else
   done
   has "notify: false is in the log" "$logged" policy_violation '"pod":"probe-quiet"'
   hasnot "no alert for what the policies allow, cluster DNS included" "$logged" policy_violation '"namespace":"hardbase'
+  for x in exec network; do has "a program that misbehaves at once is reported ($x)" "$logged" "\"rule\":\"policy-$x\"" '"pod":"probe-now"'; done
   hasnot "no alert for what the probe may do" "$logged" policy_violation ':53"' '"protocol":"udp"' '"direction":"internal"'
+
+  echo "==> Blocking"
+  inside="exec-listed=ok write-listed=ok write-dev=ok reopen-proc-fd=ok connect-loopback=ok connect-listed=ok exec-missing=ENOENT write-readonly=EROFS"
+  blocked="exec-unlisted=EPERM write-unlisted=EPERM mkdir-unlisted=EPERM symlink-unlisted=EPERM connect-unlisted=EPERM connect-internet=EPERM udp-unlisted=EPERM listen-unlisted=EPERM"
+  probed() { # $1=pod $2="name=result ..."
+    local out x wrong=""
+    kubectl -n outside wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout=60s >/dev/null || true
+    out=$(kubectl -n outside logs "$1")
+    for x in $2; do grep -qx "$x" <<<"$out" || wrong+=" $(grep "^${x%%=*}=" <<<"$out" || echo "no ${x%%=*}") (want $x)"; done
+    [ -z "$wrong" ]  || { printf '%s' "$wrong"; return 1; }
+  }
+  works() { # $1=what $2=pod $3=results
+    local wrong; if wrong=$(probed "$2" "$3"); then ok "$1"; else bad "$1:$wrong"; fi
+  }
+  cp "$tmp/monitoring/kustomization.yaml" "$tmp/report.yaml"
+  echo 'components: [../k8s/components/blocking]' >> "$tmp/monitoring/kustomization.yaml"
+  kubectl apply -k "$tmp/monitoring" >/dev/null
+  kubectl -n hardbase-system rollout status daemonset/hardbase-monitor --timeout=90s >/dev/null
+  state=$(monitor logs -c enforcer | grep -E 'agent.enforcer_(start|degraded|failed)' || true)
+  has "the enforcer blocks, and its checks are kept" "$(grep -v '"missing"' <<<"$state")" '"type":"agent.enforcer_start"' '"mode":"container"'
+  probe block-now probe-block 0s >/dev/null; probe block-late probe-block 45s >/dev/null
+  kubectl -n hardbase rollout restart statefulset/db statefulset/redis deployment/nginx deployment/web >/dev/null
+  for w in statefulset/db statefulset/redis deployment/nginx deployment/web; do kubectl -n hardbase rollout status $w --timeout=60s >/dev/null || bad "$w does not start under blocking"; done
+  works "a program that misbehaves at once is blocked" block-now "$inside $blocked"
+  answer "nginx and web still work" "hello from HardBase" "$(get /app/)"
+  answer "PostgreSQL still works" "1" "$(sql 'select n from t')"
+  answer "Redis still works" "+OK" "$(secret redis-secrets redis-auth.conf | redis 'SET k v')"
+  sleep 3
+  received=$(kubectl -n outside logs log-receiver)
+  for k in exec file network; do has "blocked and reported: $k" "$received" '[syslog/tcp]' "\"rule\":\"policy-$k\"" '"blocked_by":"policy"' '"pod":"block-now"'; done
+  hasnot "nothing was blocked in the services" "$received" policy_violation '"namespace":"hardbase'
+  kubectl -n hardbase-system delete daemonset hardbase-monitor --cascade=foreground --timeout=60s >/dev/null
+  if [ "$(kubectl -n outside get pod block-late -o jsonpath='{.status.phase}')" = Running ]; then
+    works "running containers stay blocked while the enforcer is away" block-late "$inside $blocked"
+  else bad "block-late ended too early to test this"; fi
+
+  echo "==> Back to reporting"
+  cp "$tmp/report.yaml" "$tmp/monitoring/kustomization.yaml"
+  kubectl apply -k "$tmp/monitoring" >/dev/null
+  kubectl -n hardbase-system rollout status daemonset/hardbase-monitor --timeout=90s >/dev/null
+  probe report-again probe-block 0s >/dev/null
+  works "nothing is blocked any more" report-again "$inside exec-unlisted=ok write-unlisted=ok connect-unlisted=ok listen-unlisted=ok"
+  answer "no check is left behind" "" "$(docker exec $cluster-control-plane sh -c 'ls /sys/fs/bpf | grep hardbase' || true)"
 fi
 
 rm -r "$tmp"

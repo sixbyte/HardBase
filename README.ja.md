@@ -346,7 +346,7 @@ Pod は非 root、読み取り専用のルートファイルシステム、ケ�
 
 監視は別の構成 `k8s/monitoring` で追加します。各ノードに 1 つの Pod が動き、コンテナの起動・停止、弱い設定、`policy.yaml` にない動作を syslog や SIEM に通知します。Falco は不要です。
 
-**遮断は、今のところ Docker でのみ動きます。Kubernetes では違反を通知するだけです。** 設定方法、制限、テスト済みの範囲は [k8s/README.md](k8s/README.md)（英語）にあります。
+**初期設定では違反を通知するだけです。overlay に 1 行加えると遮断します。** 設定方法、制限、テスト済みの範囲は [k8s/README.md](k8s/README.md)（英語）にあります。
 
 ## サービスポリシー：各サービスに許可すること
 
@@ -604,7 +604,6 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 ## ロードマップ
 
 - 学習によるサービス別 seccomp プロファイルとワークロード許可リスト
-- Kubernetes での遮断
 - イミュータブルなノードOS
 
 ## ライセンス

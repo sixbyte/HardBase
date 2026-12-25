@@ -170,6 +170,7 @@ type KubeClient struct {
 	pending []dockerEvent
 	running map[string]*kubeContainer
 	ended   map[string]string // container id -> pod uid: its end was reported
+	pods    map[string]*pod   // uid -> last known state
 }
 
 func newKubeClient() (*KubeClient, error) {
@@ -189,7 +190,7 @@ func newKubeClient() (*KubeClient, error) {
 		cgroups: envOr("HARDBASE_HOST_CGROUP", "/host/cgroup"),
 		client: &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 			ResponseHeaderTimeout: 15 * time.Second, TLSHandshakeTimeout: 10 * time.Second}},
-		running: map[string]*kubeContainer{}, ended: map[string]string{}}, nil
+		running: map[string]*kubeContainer{}, ended: map[string]string{}, pods: map[string]*pod{}}, nil
 }
 
 func (c *KubeClient) kind() string  { return "kubernetes" }
@@ -253,14 +254,9 @@ func (c *KubeClient) list(ctx context.Context) error {
 		uids[l.Items[i].Metadata.UID] = true
 		evs = append(evs, c.update(&l.Items[i])...)
 	}
-	for _, k := range c.running {
-		if !uids[k.pod] {
-			evs = append(evs, c.deleted(k.pod)...)
-		}
-	}
-	for id, uid := range c.ended {
+	for uid := range c.pods {
 		if !uids[uid] {
-			delete(c.ended, id)
+			evs = append(evs, c.deleted(uid)...)
 		}
 	}
 	c.version = l.Metadata.ResourceVersion
@@ -273,6 +269,7 @@ func (c *KubeClient) list(ctx context.Context) error {
 
 // update compares a pod with what is known and returns the differences as events. The caller holds c.mu.
 func (c *KubeClient) update(p *pod) (evs []dockerEvent) {
+	c.pods[p.Metadata.UID] = p
 	end := func(id string, t *podTerminated) {
 		k := c.running[id]
 		delete(c.running, id)
@@ -334,6 +331,7 @@ func (c *KubeClient) update(p *pod) (evs []dockerEvent) {
 
 // deleted ends the containers of a pod that is gone. The caller holds c.mu.
 func (c *KubeClient) deleted(uid string) (evs []dockerEvent) {
+	delete(c.pods, uid)
 	for id, k := range c.running {
 		if k.pod == uid {
 			delete(c.running, id)
@@ -485,7 +483,7 @@ func (c *KubeClient) inspect(_ context.Context, id string) (*containerInfo, erro
 			c.mu.Unlock()
 		}
 	}
-	ci.State.Pid = pid
+	ci.State.Pid, ci.cgroup = pid, dir
 	if pid == 0 {
 		return &ci, nil
 	}
@@ -504,13 +502,7 @@ func (c *KubeClient) inspect(_ context.Context, id string) (*containerInfo, erro
 }
 
 func (c *KubeClient) cgroupID(ci *containerInfo) (uint64, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	k := c.running[ci.ID]
-	if k == nil || k.dir == "" {
-		return 0, errors.New("its cgroup was not found under " + c.cgroups)
-	}
-	st, err := os.Stat(k.dir)
+	st, err := os.Stat(ci.cgroup)
 	if err != nil {
 		return 0, err
 	}
