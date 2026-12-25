@@ -166,6 +166,26 @@ if (map) {
   draw();
 }
 
+/* ---- Kubernetes: connections that k8s/base/network-policies.yaml allows. tests/k8s/run.sh tries them ---- */
+const wires = $('#wires');
+if (wires) {
+  const internet = t('Internet', 'インターネット'), outside = t('Another namespace', 'ほかのnamespace'), webApp = t('Web app', 'Webアプリ');
+  const targets = ['nginx', webApp, 'PostgreSQL', 'Redis', internet];
+  const from = { nginx: [webApp], [webApp]: ['PostgreSQL', 'Redis'], PostgreSQL: [], Redis: [], [outside]: ['nginx'] };
+  const names = Object.keys(from);
+  $('#from').innerHTML = names.map(n => `<button type="button">${n}</button>`).join('');
+  const show = i => {
+    const n = names[i], open = from[n];
+    press($$('#from button'), $$('#from button')[i]);
+    // Pods in other namespaces are not HardBase pods: these policies say nothing about their way out
+    const list = targets.filter(x => x !== n && !(n === outside && x === internet));
+    const count = open.length === 1 ? t('may connect to one service', '接続できるのは1つだけ') : open.length ? t(`may connect to ${open.length} services`, `接続できるのは${open.length}つだけ`) : t('may not connect to anything', 'どこにも接続できない');
+    wires.innerHTML = `<div class="src">${n}<span>${count}</span></div><ul>` + list.map(x => `<li class="${open.includes(x) ? 'go' : ''}"><i class="w"></i><b>${x}</b><em>${open.includes(x) ? t('Gets through', '通る') : t('Refused', '拒否')}</em></li>`).join('') + '</ul>';
+  };
+  $('#from').onclick = e => { const b = e.target.closest('button'); if (b) show($$('#from button').indexOf(b)); };
+  show(0);
+}
+
 /* ---- policy.yaml: what each entry does ---- */
 const pol = $('#pol');
 if (pol) {

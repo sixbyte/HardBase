@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>HardBase</title>
-<meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
-<meta name="description" content="A minimal, hardened base OS for your own microservices in containers, with monitoring that reports to your SIEM. Includes nginx, PostgreSQL and Redis samples.">
+<meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, see which connections Kubernetes lets through and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
+<meta name="description" content="A minimal, hardened base OS for your own microservices in containers, with monitoring that reports to your SIEM. Runs on Docker and Kubernetes. Includes nginx, PostgreSQL and Redis samples.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://sixbyte.github.io/HardBase/">
@@ -27,7 +27,7 @@
 <section class="band hero"><div>
   <div class="lead">
     <h1>Containers with nothing for an attacker to use.</h1>
-    <p>HardBase is a minimal base OS for your own microservices, without a shell or a package manager. It watches every container, and can block whatever a service has no reason to do. nginx, PostgreSQL and Redis come as ready-made samples.</p>
+    <p>HardBase is a minimal base OS for your own microservices, without a shell or a package manager. It watches every container, and can block whatever a service has no reason to do. It runs with Docker Compose or on Kubernetes, and nginx, PostgreSQL and Redis come as ready-made samples.</p>
     <div class="row"><a class="btn" href="manual.html">Read the manual</a><a class="btn line" href="#try">Try to break in</a></div>
   </div>
   <div class="field">
@@ -65,12 +65,28 @@
 
 <section class="band" id="map-section">
   <div class="head"><h2>How the parts fit together</h2>
-  <p>This is the sample setup from the repository. Your own services take the place of the web app. Follow one path at a time. The enforcer watches the containers.</p></div>
+  <p>This is the sample setup from the repository, run with Docker Compose. Your own services take the place of the web app. Follow one path at a time. The enforcer watches the containers.</p></div>
   <div class="map">
     <div><div class="seg" id="flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="attack">A blocked attack</button><button type="button" data-f="exec">An operator’s docker exec</button></div></div>
     <div id="map"></div>
     <ol class="steps" id="steps"></ol>
   </div>
+</section>
+
+<section class="band deep" id="kubernetes">
+  <div class="head"><h2>The same images run on Kubernetes</h2>
+  <p>The <code>policy.yaml</code> files become NetworkPolicies, so each pod reaches only the services it lists. Pick a pod to see which connections get through.</p></div>
+  <div class="net">
+    <div><h3>Connect from</h3><div class="seg" id="from" role="group" aria-label="Connect from"></div></div>
+    <div class="wires" id="wires" aria-live="polite"></div>
+  </div>
+  <p class="small">These are the rules of the sample setup. CI tries them on a Kubernetes test cluster, apart from three that lead back from PostgreSQL and Redis. They need a network plugin that enforces NetworkPolicy. DNS lookups are left out of the picture: nginx and the web app may make them.</p>
+  <div class="facts">
+    <div><h3>Weaker pods are refused</h3><p>The API server rejects a pod that runs as root, has a writable root filesystem or carries a service account token.</p></div>
+    <div><h3>One monitoring pod per node</h3><p>It reports container starts and stops, weak settings and every step outside a policy to syslog or your SIEM.</p></div>
+    <div><h3>One line turns on blocking</h3><p>By default the monitoring only reports. Add the blocking component, and the kernel refuses what a policy does not allow.</p></div>
+  </div>
+  <div class="row" style="margin-top:36px"><a class="btn" href="manual.html#kubernetes">Run it on Kubernetes</a></div>
 </section>
 
 <section class="band bone" id="policy">
@@ -98,18 +114,22 @@
   <div class="limits">
     <div><h3>It does not stop the first bug</h3><p>A flaw in nginx or in your app can still be exploited. HardBase limits what follows.</p></div>
     <div><h3>It does not judge permitted actions</h3><p>An attacker inside your web app can still do what the app may do, such as query its database.</p></div>
-    <div><h3>Blocking is off until you turn it on</h3><p>The default only monitors. With blocking on, a container’s first moments are covered by the image and its settings, not by the kernel checks.</p></div>
+    <div><h3>Blocking is off until you turn it on</h3><p>The default only monitors. With blocking on in Docker, a container’s first moments are covered by the image and its settings, not by the kernel checks.</p></div>
     <div><h3>Data hidden in DNS lookups gets out</h3><p>Name lookups through Docker are always allowed, so DNS tunnelling is not detected.</p></div>
   </div>
   <p style="margin-top:36px"><a href="manual.html#limits">All limits, and what has not been tested yet</a></p>
 </section>
 
 <section class="band" id="start"><div class="start">
-  <div><h2>Try it on a Linux server</h2><p>You need Docker Engine 24 or newer with Compose 2.24.7 or newer. The first start builds the images, then a complete example answers on port 8080.</p><div class="row"><a class="btn" href="manual.html#install">Installation steps</a></div></div>
-  <div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+  <div><h2>Try it on Docker or Kubernetes</h2><p>For Docker, you need a Linux server with Docker Engine 24 or newer with Compose 2.24.7 or newer. The first start builds the images, then a complete example answers on port 8080.</p><p>On Kubernetes, the published images are used and nothing is built. Read the requirements first.</p><div class="row"><a class="btn" href="manual.html#install">Steps for Docker</a><a class="btn line" href="manual.html#kubernetes">Steps for Kubernetes</a></div></div>
+  <div class="ways"><h3>With Docker Compose</h3><div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
 cd HardBase/examples/full-stack
 docker compose up -d
 curl http://127.0.0.1:8080/app/</pre></div>
+  <h3>On Kubernetes 1.35 or newer</h3><div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+kubectl apply -k k8s/overlays/ghcr
+k8s/create-secrets.sh</pre></div></div>
 </div></section>
 </main>
 <footer class="foot"><div><p>HardBase is open source under the Apache License 2.0. The software inside the images keeps its own licenses.</p><a href="manual.html">Manual</a><a href="https://github.com/sixbyte/HardBase">Source code</a><a href="ja/index.html" lang="ja">日本語</a></div></footer>

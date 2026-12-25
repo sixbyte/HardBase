@@ -35,6 +35,7 @@
 <a href="#falco">Falcoで検知を加える</a>
 <a href="#status">状態を確認する</a>
 <a href="#production">本番環境で使う</a>
+<a href="#kubernetes">Kubernetesで動かす</a>
 <a href="#updates">最新の状態に保つ</a>
 <a href="#problems">よくある問題と対処</a>
 <a href="#limits">制限と未検証の環境</a>
@@ -42,7 +43,7 @@
 <main id="main">
 <h1>マニュアル</h1>
 <p>HardBaseは、自作マイクロサービスのベースOSとして使えます。nginx・PostgreSQL・Redisと小さなWebアプリは、まとめて動かせるDocker Compose構成とともに、サンプルとして付属しています。</p>
-<p>動作を試すには、最初の3つの章に沿って進めてください。自作のサービスを動かすには、「<a href="#own-app">自作サービスをHardBaseに載せる</a>」へ進んでください。</p>
+<p>動作を試すには、最初の3つの章に沿って進めてください。自作のサービスを動かすには、「<a href="#own-app">自作サービスをHardBaseに載せる</a>」へ進んでください。手順はDockerの場合です。Kubernetesを使う場合は「<a href="#kubernetes">Kubernetesで動かす</a>」を参照してください。</p>
 
 <section id="requirements">
 <h2>必要なもの</h2>
@@ -229,6 +230,51 @@ docker compose up -d --no-build
 make status</pre></div>
 </section>
 
+<section id="kubernetes">
+<h2>Kubernetesで動かす</h2>
+<p>イメージはDockerの場合と同じです。<code>k8s/</code>の構成で、nginx、Webアプリ、PostgreSQL、Redisのサンプルを動かします。監視は別の構成で追加します。</p>
+<h3>クラスタに必要なもの</h3>
+<ul>
+<li>Kubernetes 1.35以降</li>
+<li>NetworkPolicyに対応したネットワークプラグイン。対応していないと、ポリシーは登録できても効果がありません。</li>
+<li>既定のStorageClass（PostgreSQLとRedisのデータ用）</li>
+<li>namespaceやValidatingAdmissionPolicyなど、クラスタ全体のオブジェクトを作成できる権限</li>
+<li>ポリシーにない動作の通知や遮断を使う場合：cgroup v2と、BTF付きのカーネル5.15以降のノード</li>
+</ul>
+<h3>サンプルを起動する</h3>
+<div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+kubectl apply -k k8s/overlays/ghcr
+k8s/create-secrets.sh
+kubectl -n hardbase rollout status statefulset/db
+kubectl -n hardbase port-forward service/nginx 8080:8080</pre></div>
+<p>最後のコマンドの実行中に、<code>http://127.0.0.1:8080/</code>を開きます。パスワードは<code>create-secrets.sh</code>が生成し、データベースのPodはそれを待って起動します。実際に公開するときは、nginxのServiceの手前にIngress、Gateway、ロードバランサのいずれかを置き、そこでTLSを終端してください。</p>
+<p>このnamespaceでは、rootで動くPod、ルートファイルシステムに書き込めるPod、サービスアカウントのトークンを持つPodを、APIサーバが拒否します。</p>
+<h3>監視を追加する</h3>
+<p><code>k8s/overlays/monitoring-ghcr/kustomization.yaml</code>に、<code>SYSLOG_ADDR</code>または<code>WEBHOOK_URL</code>を設定します。設定しない場合、イベントはsentinelのログにだけ残ります。続いて、監視用のPodを各ノードに1つずつ起動します。</p>
+<div class="code"><pre>kubectl apply -k k8s/overlays/monitoring-ghcr
+kubectl -n hardbase-system rollout status daemonset/hardbase-monitor</pre></div>
+<p>送信先へテスト用のイベントを送り、1つのノードの状態を表示します。</p>
+<div class="code"><pre>kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
+  /app/sentinel test-event
+kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
+  /app/sentinel status</pre></div>
+<p>Falcoは不要です。<code>kubectl exec</code>は通知されないため、APIサーバの監査ログで記録してください。<code>kubectl debug</code>と、ポリシーにないプログラムの実行は通知されます。</p>
+<h3>遮断を有効にする</h3>
+<p>最初は通知だけを行います。サービスに普段どおりの処理をさせ、正当な動作をポリシーに追加します。該当する通知が出なくなったら、同じ<code>kustomization.yaml</code>に次の1行を加え、overlayをもう一度適用します。</p>
+<div class="code"><pre>components: [../../components/blocking]</pre></div>
+<p>設定はすべてのノードで同時に切り替わります。enforcerが動いていない間にそのノードで起動したコンテナは、enforcerが戻るまで検査の対象になりません。</p>
+<div class="note"><p>監視を削除する前に、必ずこの行を消してoverlayを適用してください。更新中も動作中のコンテナを守れるように、検査はカーネルに残る仕組みです。先に監視を削除すると、ノードを再起動するまで遮断が続きます。</p></div>
+<h3>ポリシーの変更と、自作サービスの追加</h3>
+<p><code>policy.yaml</code>を変更したら、<code>make k8s-policy</code>を実行します。NetworkPolicyと監視用のポリシーが生成されるので、両方のoverlayをもう一度適用します。サービスを追加する手順は、<a href="https://github.com/sixbyte/HardBase/blob/main/k8s/README.md#add-a-service">Kubernetes用のREADME（英語）</a>にあります。</p>
+<h3>Dockerとの違い</h3>
+<ul>
+<li>Kubernetesでは、<code>noexec</code>で<code>/tmp</code>からの実行を禁止できません。遮断を有効にした場合だけ、ポリシーで防げます。</li>
+<li>NetworkPolicyではホスト名を指定できません。<code>egress</code>にホスト名を書くと、そのポートはすべてのパブリックアドレスに対して開きます。遮断を有効にすると、カーネルの検査が宛先のアドレスも照合します。</li>
+<li>PostgreSQLとRedisは1つずつ動きます。バックアップやフェイルオーバーは含みません。</li>
+</ul>
+</section>
+
 <section id="updates">
 <h2>最新の状態に保つ</h2>
 <p>HardBaseは、nginx・PostgreSQL・Redisを公式イメージから取り込み、ビルドのたびにDebianの最新の修正を適用します。手元のビルドを更新するには、次を実行します。</p>
@@ -261,8 +307,8 @@ make status</pre></div>
 <ul>
 <li>バッファオーバーフローなど、バグの悪用そのものは防げません。侵入の瞬間も検知しません。</li>
 <li>許可された動作の悪用や、DNSの問い合わせに隠したデータは検知しません。</li>
-<li>カーネルの検査は、enforcerがコンテナの起動イベントを受け取ってから始まります。それまでの短い間は、イメージとコンテナ設定だけで守ります。</li>
-<li>enforcerを停止すると、遮断も終わります。停止したことは通知されます。異常終了した場合は、すでに動いているコンテナの保護が続きます。</li>
+<li>Dockerでは、enforcerがコンテナの起動イベントを受け取ってから、カーネルの検査が始まります。それまでの短い間は、イメージとコンテナ設定だけで守ります。Kubernetesでは、通常は最初のプログラムが動く前に検査が始まりますが、負荷が極端に高いノードでは保証できません。</li>
+<li>Dockerでは、enforcerを停止すると、遮断も終わります。停止したことは通知されます。異常終了した場合は、すでに動いているコンテナの保護が続きます。</li>
 <li>カーネルが検査を受け付けない場合は、その旨を通知し、遮断せずに監視を続けます。</li>
 </ul>
 <h3>2026年12月25日時点で未検証のもの</h3>
@@ -271,8 +317,11 @@ make status</pre></div>
 <li>Falcoと遮断の同時利用</li>
 <li><code>ENFORCE=host</code>でのサーバの再起動</li>
 <li>実際の通信に対するFalcoの発報</li>
+<li>Kubernetesでの、arm64、Amazon EKSなどのマネージドクラスタ、ネットワーク上のボリューム、containerd以外のランタイム</li>
+<li>複数ノードのKubernetesクラスタでの監視と遮断</li>
+<li>公開済みイメージからのクラスタの起動（テストでは、同じCIでビルドしたイメージを使っています）</li>
 </ul>
-<p>Kubernetesでは、<code>k8s/</code>の構成でイメージを動かし、<code>k8s/monitoring</code>で違反を通知できます。overlayに<code>k8s/components/blocking</code>を加えると、違反を遮断します。遮断は、amd64環境のCIで、コンテナ、ホストのサービス、Kubernetesのテスト用クラスタの3通りをテストしています。お使いのサーバでは、<code>make test-enforce</code>で同じテストを実行できます。</p>
+<p>遮断は、amd64環境のCIで、コンテナ、ホストのサービス、Kubernetesのテスト用クラスタの3通りをテストしています。お使いのサーバでは、<code>make test-enforce</code>で同じテストを実行できます。</p>
 </section>
 </main>
 </div></div>

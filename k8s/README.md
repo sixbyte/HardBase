@@ -5,8 +5,8 @@ The images are the same as with Docker. Each pod gets the hardening of `compose.
 and the NetworkPolicies are generated from the `policy.yaml` of each service.
 
 [Monitoring](#monitoring) is separate and optional: it reports container starts and stops and everything that leaves a `policy.yaml` to
-syslog or your SIEM. **Blocking is not available on Kubernetes yet**: `action: block` in `policy.yaml` only reports here. What protects
-a pod is the image, its settings, and the network plugin.
+syslog or your SIEM. **It only reports until you turn on [blocking](#blocking)**, also where `policy.yaml` says `action: block`. Until then,
+what protects a pod is the image, its settings, and the network plugin.
 
 ## Requirements
 

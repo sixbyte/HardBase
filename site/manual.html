@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>HardBase manual</title>
-<meta name="claude:search" content="Manual for HardBase, hardened container images with built-in monitoring. Step-by-step setup, service policies, blocking, logs, production use, troubleshooting and limits, with commands to copy and a table of contents. A documentation page in light and dark themes, also in Japanese.">
-<meta name="description" content="Install HardBase, add services, write policies, turn on blocking and send logs to your SIEM.">
+<meta name="claude:search" content="Manual for HardBase, hardened container images with built-in monitoring. Step-by-step setup, service policies, blocking, logs, production use, Kubernetes, troubleshooting and limits, with commands to copy and a table of contents. A documentation page in light and dark themes, also in Japanese.">
+<meta name="description" content="Install HardBase, add services, write policies, turn on blocking and send logs to your SIEM, with Docker or Kubernetes.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://sixbyte.github.io/HardBase/manual.html">
@@ -35,6 +35,7 @@
 <a href="#falco">Add detection with Falco</a>
 <a href="#status">Check the status</a>
 <a href="#production">Run it in production</a>
+<a href="#kubernetes">Run it on Kubernetes</a>
 <a href="#updates">Keep it up to date</a>
 <a href="#problems">Fix common problems</a>
 <a href="#limits">Limits and untested setups</a>
@@ -42,7 +43,7 @@
 <main id="main">
 <h1>Manual</h1>
 <p>HardBase is a base OS for the microservices you build. nginx, PostgreSQL, Redis and a small web app are included as samples, with a Docker Compose setup that runs them together.</p>
-<p>To see it work, follow the first three sections. To run your own service on it, continue with <a href="#own-app">Put your own service on HardBase</a>.</p>
+<p>To see it work, follow the first three sections. To run your own service on it, continue with <a href="#own-app">Put your own service on HardBase</a>. The steps use Docker. For a cluster, go to <a href="#kubernetes">Run it on Kubernetes</a>.</p>
 
 <section id="requirements">
 <h2>What you need</h2>
@@ -229,6 +230,51 @@ docker compose up -d --no-build
 make status</pre></div>
 </section>
 
+<section id="kubernetes">
+<h2>Run it on Kubernetes</h2>
+<p>The images are the same as with Docker. The files in <code>k8s/</code> run the nginx, web app, PostgreSQL and Redis samples, and a second set adds the monitoring.</p>
+<h3>What the cluster needs</h3>
+<ul>
+<li>Kubernetes 1.35 or newer</li>
+<li>A network plugin that enforces NetworkPolicy. Without one, the cluster accepts the policies and they do nothing.</li>
+<li>A default StorageClass, for the PostgreSQL and Redis data</li>
+<li>Permission to create cluster-wide objects, such as a namespace and a ValidatingAdmissionPolicy</li>
+<li>For reports of steps outside a policy, and for blocking: nodes with cgroup v2 and a kernel 5.15 or newer with BTF</li>
+</ul>
+<h3>Start the samples</h3>
+<div class="code"><pre>git clone https://github.com/sixbyte/HardBase.git
+cd HardBase
+kubectl apply -k k8s/overlays/ghcr
+k8s/create-secrets.sh
+kubectl -n hardbase rollout status statefulset/db
+kubectl -n hardbase port-forward service/nginx 8080:8080</pre></div>
+<p>Open <code>http://127.0.0.1:8080/</code> while the last command runs. <code>create-secrets.sh</code> generates the passwords, and the database pods wait for them. For real traffic, put your own Ingress, Gateway or load balancer in front of the nginx service and end TLS there.</p>
+<p>The API server refuses pods in this namespace that run as root, have a writable root filesystem or carry a service account token.</p>
+<h3>Add monitoring</h3>
+<p>Set <code>SYSLOG_ADDR</code> or <code>WEBHOOK_URL</code> in <code>k8s/overlays/monitoring-ghcr/kustomization.yaml</code>. Without them, events go only to the log of sentinel. Then start one monitoring pod on each node:</p>
+<div class="code"><pre>kubectl apply -k k8s/overlays/monitoring-ghcr
+kubectl -n hardbase-system rollout status daemonset/hardbase-monitor</pre></div>
+<p>Send a test event to your destinations, and show the status of one node:</p>
+<div class="code"><pre>kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
+  /app/sentinel test-event
+kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
+  /app/sentinel status</pre></div>
+<p>Falco is not needed. <code>kubectl exec</code> is not reported, so record it with the audit log of the API server. <code>kubectl debug</code> is reported, and so is every program outside the policy.</p>
+<h3>Turn on blocking</h3>
+<p>The monitoring only reports at first. Let the services do their normal work, and add what is legitimate to their policies. When no such events are left, add this line to the same <code>kustomization.yaml</code> and apply the overlay again:</p>
+<div class="code"><pre>components: [../../components/blocking]</pre></div>
+<p>All nodes switch together. A container that starts while no enforcer runs on its node is not covered until the enforcer is back.</p>
+<div class="note"><p>Before you delete the monitoring, take this line out and apply the overlay once more. The checks stay in the kernel on purpose, so that running containers remain protected during an update. If you delete the monitoring first, they stay until the node restarts.</p></div>
+<h3>Change a policy or add your own service</h3>
+<p>Run <code>make k8s-policy</code> after each change to a <code>policy.yaml</code>. It writes the NetworkPolicies and the policies for the monitoring. Then apply both overlays again. The <a href="https://github.com/sixbyte/HardBase/blob/main/k8s/README.md#add-a-service">Kubernetes README</a> explains how to add a service.</p>
+<h3>Differences from Docker</h3>
+<ul>
+<li>Kubernetes cannot forbid running programs from <code>/tmp</code> with <code>noexec</code>. The policy covers this only with blocking on.</li>
+<li>NetworkPolicy knows no host names. An <code>egress</code> entry with a host name opens its ports to every public address. With blocking on, the kernel checks still compare the address.</li>
+<li>PostgreSQL and Redis run as one replica each, without backup or failover.</li>
+</ul>
+</section>
+
 <section id="updates">
 <h2>Keep it up to date</h2>
 <p>HardBase takes nginx, PostgreSQL and Redis from the official images and applies the latest Debian fixes on every build. To update a local build:</p>
@@ -261,8 +307,8 @@ make status</pre></div>
 <ul>
 <li>It does not prevent the exploitation of a bug, such as a buffer overflow, and does not detect the moment of the break-in.</li>
 <li>It does not detect harmful use of permitted actions, or data hidden in DNS lookups.</li>
-<li>The kernel checks start once the enforcer has seen the container’s start event. In the moments before that, only the image and the container settings protect it.</li>
-<li>If you stop the enforcer, blocking ends. The stop is reported. If the enforcer crashes, containers that are already running stay protected.</li>
+<li>With Docker, the kernel checks start once the enforcer has seen the container’s start event. In the moments before that, only the image and the container settings protect it. On Kubernetes, the checks are normally in place before the first program starts, but this is not guaranteed on an overloaded node.</li>
+<li>With Docker, blocking ends when you stop the enforcer. The stop is reported. If the enforcer crashes, containers that are already running stay protected.</li>
 <li>If the kernel does not accept the checks, HardBase reports this and goes on monitoring without blocking.</li>
 </ul>
 <h3>Not tested yet, as of 25 December 2026</h3>
@@ -271,8 +317,11 @@ make status</pre></div>
 <li>Falco and blocking at the same time</li>
 <li>A server reboot with <code>ENFORCE=host</code></li>
 <li>Falco alerts on live traffic</li>
+<li>Kubernetes on arm64, on Amazon EKS and other managed clusters, with network volumes, and with runtimes other than containerd</li>
+<li>Monitoring and blocking on a Kubernetes cluster with several nodes</li>
+<li>A cluster started from the published images. The tests use the images built in the same CI run.</li>
 </ul>
-<p>On Kubernetes, the images run with the files in <code>k8s/</code>, and <code>k8s/monitoring</code> reports violations; adding <code>k8s/components/blocking</code> to the overlay blocks them. CI tests blocking on amd64 with the enforcer as a container, as a host service and on a Kubernetes test cluster. On your own server, run <code>make test-enforce</code> to repeat that test.</p>
+<p>CI tests blocking on amd64 with the enforcer as a container, as a host service and on a Kubernetes test cluster. On your own server, run <code>make test-enforce</code> to repeat that test.</p>
 </section>
 </main>
 </div></div>
