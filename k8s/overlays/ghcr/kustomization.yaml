@@ -1,4 +1,4 @@
-# Images published by CI. newTag is the commit they were built from. Use one tag for all four;
+# Images published by CI. newTag is a released version or a commit on main. Use one tag for all four;
 # available tags: https://github.com/sixbyte?tab=packages
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

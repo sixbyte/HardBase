@@ -65,7 +65,7 @@ It also stops with an error if a workload mounts a writable path or opens a port
 
 ## Update
 
-Set `newTag` to the new commit for all images and apply the overlay again. PostgreSQL and Redis run one replica each and restart
+Set `newTag` to the new version (or commit) for all images and apply the overlay again. PostgreSQL and Redis run one replica each and restart
 once. This set has no replication, backup or failover: use an operator or a managed database if you need them.
 
 ## Test

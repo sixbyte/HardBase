@@ -37,7 +37,7 @@ make status                           # every check of sentinel should be [ OK ]
 | `WEBHOOK_URL`, `WEBHOOK_AUTH`, `WEBHOOK_FORMAT` | SIEM HTTP ingestion (`raw` or `splunk-hec`) |
 | `ENFORCE` | `off` (default): monitor only. `container`: also block what policy.yaml does not allow (cgroup v2, kernel 5.15+ with BTF). `host`: the same as a systemd service; after `docker compose up -d` run `sudo make enforcer-install`, and again after every image update |
 | `MIN_SEVERITY` | `info` (default) ... `critical` |
-| `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/hardbase`, a git SHA) |
+| `REGISTRY`, `TAG` | Production: pull published images instead of building (`ghcr.io/<owner>/hardbase`, a version such as `1.0.1` or a git SHA) |
 | `APT_UPGRADE=0`, `BUILDER_IMAGE=golang:1.27-trixie` | Only when the build cannot reach deb.debian.org (or apt.postgresql.org for PostgreSQL) |
 
 Production hosts do not build: set `REGISTRY` and `TAG`, then `docker compose pull && docker compose up -d --no-build`.
@@ -96,6 +96,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - After editing `os/sentinel/bpf/enforce.bpf.c`: `make bpf` and commit `src/enforce.o`; CI compares the two (`make bpf-check`).
 - Images: use the tag that keeps getting fixes without breaking data: a release channel for stateless software (`nginx:stable-trixie`), the major version for data stores (`postgres:17-trixie`, `redis:8-trixie`). Never `latest`. Pin Actions by version. Renovate proposes major updates.
+- Release: only when asked, push a tag `X.Y.Z` (no `v`) on main; `images.yml` publishes the images and the GitHub Release. Never move a version tag.
 - Never commit `.env` or anything under `compose/secrets/`.
 
 ## Common failures

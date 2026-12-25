@@ -218,9 +218,9 @@ make status ARGS=--json                                  # for scripts</pre></di
 <div class="note"><p>The project’s own images are public: set <code>&lt;owner&gt;</code> to <code>sixbyte</code> and pull them without signing in. To publish your own, fork the repository: its <code>images</code> workflow builds, checks and signs the images when run on <code>main</code>.</p></div>
 <ol><li>Set the registry and a fixed version in <code>.env</code>:</li></ol>
 <div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/hardbase
-TAG=&lt;git sha&gt;</pre></div>
+TAG=&lt;version&gt;</pre></div>
 <ol start="2"><li>Check the signature, if you want proof of where the image was built:</li></ol>
-<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/hardbase/nginx:&lt;git sha&gt; \
+<div class="code"><pre>cosign verify ghcr.io/&lt;owner&gt;/hardbase/nginx:&lt;version&gt; \
   --certificate-identity-regexp 'https://github.com/&lt;owner&gt;/&lt;repo&gt;/.github/workflows/images.yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com</pre></div>
 <ol start="3"><li>Start without building, and check the result:</li></ol>
@@ -235,7 +235,7 @@ make status</pre></div>
 <div class="code"><pre>docker compose build --pull --no-cache &amp;&amp; docker compose up -d</pre></div>
 <ul>
 <li>nginx follows the stable release. PostgreSQL stays on 17 and Redis on 8, because a new major version can require a data migration.</li>
-<li>CI rebuilds the published images every week and scans them every day. Set <code>TAG</code> to the new version to use them.</li>
+<li>CI rebuilds the published images every week and scans them every day. The rebuild updates <code>latest</code>, not a released version: when a new version is released, set <code>TAG</code> to it.</li>
 <li>The scan covers Debian packages, Go programs, nginx, PostgreSQL and Redis. It does not cover libraries built into other programs, such as jemalloc in Redis.</li>
 <li>With <code>ENFORCE=host</code>, run <code>sudo make enforcer-install</code> after every update.</li>
 </ul>
