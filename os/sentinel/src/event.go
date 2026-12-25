@@ -38,13 +38,18 @@ type Event struct {
 	Type       string            `json:"type"`  // e.g. container.start, detection.container_exec, agent.heartbeat
 	Severity   Severity          `json:"severity"`
 	SeverityID int               `json:"severity_id"`
-	Source     string            `json:"source"` // docker | falco | sentinel
+	Source     string            `json:"source"` // docker | falco | sentinel | enforcer
 	Rule       string            `json:"rule,omitempty"`
 	Message    string            `json:"message"`
 	Container  *ContainerRef     `json:"container,omitempty"`
 	Process    *ProcessRef       `json:"process,omitempty"`
 	Details    map[string]string `json:"details,omitempty"`
+	// Notify is false when the policy turns notifications off: the event is only written to the log (stdout).
+	Notify *bool `json:"notify,omitempty"`
 }
+
+// logOnly keeps an event out of syslog and the webhook.
+func (e *Event) logOnly() { f := false; e.Notify = &f }
 
 type ContainerRef struct {
 	ID      string `json:"id,omitempty"`

@@ -356,6 +356,39 @@ flowchart LR
 
 これらの検知には Falco が必要です（`docker compose --profile falco up -d`）。ポリシーを編集したら `make policy` を、全ポリシーの検証は `make policy-check` を実行します。書式の詳細、UDP と DNS の扱い、Web サーバ・リバースプロキシ・DNS クライアント・DNS サーバのサンプルは [policies/README.md](policies/README.md) にあります。
 
+## ポリシー外の動作を遮断する
+
+```sh
+docker compose --profile enforce up -d
+```
+
+`enforce` プロファイルを有効にすると、サービスの `policy.yaml` で許可していない動作を、実行される前にカーネルが拒否し、sentinel が通知します。サーバのプロセスが乗っ取られても、できることはポリシーの範囲内に限られます。別のプログラムの起動、許可外の場所へのファイル作成、そのサービスが本来行わない通信はできません。
+
+違反の種類ごとの対応は `on_violation` で決めます。書かなければ、すべて遮断して通知します。
+
+```yaml
+# policy.yaml
+on_violation:
+  exec:    { action: block }                  # ログしてブロック（既定）
+  file:    { action: allow }                  # ログして許可
+  network: { action: block, notify: false }   # ログしてブロック、通知なし
+```
+
+| | `action: block`（既定） | `action: allow` |
+| --- | --- | --- |
+| `notify: true`（既定） | 拒否し、ログに残し、syslog / SIEM へ送る | 実行させ、ログに残し、syslog / SIEM へ送る |
+| `notify: false` | 拒否し、ログに残す | 実行させ、ログに残す |
+
+| 種類 | 対象 |
+| --- | --- |
+| `exec` | `executables` にないプログラムの起動（メモリ上からの実行を含む） |
+| `file` | `writable` の外でのファイルの作成・書き込み・リンク・名前変更 |
+| `network` | `connect` / `egress` にない宛先への接続や送信、`listen` にないポートでの待ち受け、ICMP・raw ソケット |
+
+`/bin/sh` の実行や読み取り専用ルートへの書き込みなど、イメージの硬化がすでに止めている試みも通知します。
+
+cgroup v2 と、BTF 付きのカーネル 5.15 以降が必要です（現行の Ubuntu・Debian・RHEL は標準で対応）。Falco は不要です。`make status` で、各チェックがそのホストで機能しているか、どのポリシーが有効かを確認できます。`make test-enforce` は、遮断・許可・通知を通しでテストします。制限と詳細は [policies/README.md](policies/README.md#blocking-and-notification-on_violation) にあります。
+
 ## セキュリティ監視とログ出力
 
 sentinel は OS レイヤーと一緒に起動し、次のイベントを出力します。
@@ -366,6 +399,8 @@ sentinel は OS レイヤーと一緒に起動し、次のイベントを出力�
 | `detection.container_exec`：コンテナへの `docker exec`（ヘルスチェックは除外） | HardBase イメージなら high | Docker イベント |
 | `detection.hardening_violation`：HardBase イメージが特権、root、書き込み可能なルート、追加 capabilities、ホストの名前空間、Docker ソケットのいずれかで起動した | high | Docker イベント |
 | `detection.runtime`：サービスポリシー外の動作（プロセス、書き込み、待ち受けポート、内部通信、インターネットへの通信）、コマンド実行の失敗、ファイルレス実行、認証情報の読み取り、特権 syscall | warning〜critical | Falco（任意） |
+| `detection.policy_violation`：サービスポリシー外の動作。`action`（`blocked` / `allowed`）と `blocked_by`（`policy` / `image`）付き | medium〜critical | エンフォーサー（任意） |
+| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` | info〜high | エンフォーサー（任意） |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info〜medium | sentinel |
 | `audit.status_viewed`：`sentinel status` が実行された | info | Docker イベント |
 
@@ -509,6 +544,7 @@ APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
 | `make smoke` | サンプルを起動して応答を確認 |
 | `make test-logging` | ログ出力テスト |
 | `make policy` / `make policy-check` | サービスポリシーの再コンパイル（と Falco の再読み込み）／全ポリシーの検証 |
+| `make test-enforce` | 違反が設定どおりに遮断・許可・通知されるかのテスト |
 | `make status` / `make example-status` | 稼働中の全コンテナのセキュリティ状況（`ARGS="--json"` やサービス名で絞り込み） |
 
 ## ロードマップ

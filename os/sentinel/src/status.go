@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,7 +51,10 @@ type PolicyView struct {
 	Connect  []string `json:"connect"`
 	Egress   []string `json:"egress"`
 	Writable []string `json:"writable"`
-	Notes    []Check  `json:"notes,omitempty"`
+	// OnViolation says what happens outside the policy; Enforced whether blocking is in force now.
+	OnViolation map[string]string `json:"on_violation"`
+	Enforced    bool              `json:"enforced"`
+	Notes       []Check           `json:"notes,omitempty"`
 }
 
 func peerString(p Peer) string {
@@ -75,7 +79,7 @@ func peerString(p Peer) string {
 	return s
 }
 
-func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []string) *PolicyView {
+func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []string, enf *EnforcerState) *PolicyView {
 	v := &PolicyView{Source: pol.Source, Listen: pol.Network.Listen, Writable: pol.Writable}
 	for _, p := range pol.Network.Connect {
 		v.Connect = append(v.Connect, peerString(p))
@@ -83,6 +87,11 @@ func policyView(pol *Policy, st *ContainerStatus, ci *containerInfo, peers []str
 	for _, p := range pol.Network.Egress {
 		v.Egress = append(v.Egress, peerString(p))
 	}
+	v.OnViolation = map[string]string{}
+	for _, k := range []string{kindExec, kindFile, kindNetwork} {
+		v.OnViolation[k] = pol.OnViolation.of(k).String()
+	}
+	v.Enforced = enf != nil && slices.Contains(enf.Containers, shortID(ci.ID))
 	note := func(status, name, detail string) { v.Notes = append(v.Notes, Check{status, name, detail}) }
 	// ports the image exposes but the policy does not list
 	allowed := map[string]bool{}
@@ -222,7 +231,7 @@ func status(args []string) error {
 
 	self, _ := os.Hostname()
 	var infos []*containerInfo
-	falco := false
+	falco, enforcing := false, false
 	for _, id := range ids {
 		ci, err := dc.inspect(ctx, id)
 		if err != nil {
@@ -234,6 +243,7 @@ func status(args []string) error {
 		if strings.Contains(ci.Config.Image, "falcosecurity/falco") {
 			falco = true
 		}
+		enforcing = enforcing || isEnforcer(ci)
 		infos = append(infos, ci)
 	}
 
@@ -259,6 +269,20 @@ func status(args []string) error {
 		rep.Monitoring["policies"] = fmt.Sprintf("%d service policies (services/*/policy.yaml)", len(policies))
 	}
 
+	var enf *EnforcerState
+	rep.Monitoring["enforcer"] = "not running (nothing outside a policy is blocked beyond the image hardening; enable with --profile enforce)"
+	if enforcing {
+		if enf = readEnforcerState(envOr("HARDBASE_STATE_DIR", "/run/hardbase")); enf == nil {
+			rep.Monitoring["enforcer"] = "starting or failed (docker compose logs enforcer)"
+		} else {
+			rep.Monitoring["enforcer"] = fmt.Sprintf("running; self-test: exec %s, file %s, network %s; hooks %s",
+				enf.Checks[kindExec], enf.Checks[kindFile], enf.Checks[kindNetwork], orDash(enf.Hooks, "network only"))
+			if len(enf.Missing) > 0 {
+				rep.Monitoring["enforcer"] += "; [WARN] " + strings.Join(enf.Missing, "; ")
+			}
+		}
+	}
+
 	rep.Monitoring["host"] = hostSummary(readHostBundle(envOr("HARDBASE_POLICY_DIR", "/etc/hardbase/policies")))
 
 	for _, ci := range infos {
@@ -266,7 +290,7 @@ func status(args []string) error {
 		if len(filter) > 0 && !matchesAny(ci, filter) {
 			continue
 		}
-		rep.Containers = append(rep.Containers, buildStatus(ci, name, managed(ci.Config.Image), falco, netByName, members, policyFor(policies, ci.Config.Image)))
+		rep.Containers = append(rep.Containers, buildStatus(ci, name, managed(ci.Config.Image), falco, netByName, members, policyFor(policies, ci.Config.Image), enf))
 	}
 	sort.Slice(rep.Containers, func(i, j int) bool {
 		a, b := rep.Containers[i], rep.Containers[j]
@@ -312,7 +336,7 @@ func outputsSummary() string {
 	return strings.Join(o, ", ")
 }
 
-func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string, pol *Policy) ContainerStatus {
+func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[string]networkInfo, members map[string][]string, pol *Policy, enf *EnforcerState) ContainerStatus {
 	hc := ci.HostConfig
 	st := ContainerStatus{Name: name, Service: ci.Config.Labels["com.docker.compose.service"], Image: ci.Config.Image,
 		State: ci.State.Status, HardBaseImage: managed, ReadOnlyRoot: hc.ReadonlyRootfs}
@@ -341,7 +365,8 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 		st.Hardening = append(st.Hardening, Check{s, name, detail})
 	}
 	u := ci.Config.User
-	add(!(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)"))
+	enforcer := isEnforcer(ci) // root and the host PID namespace are what it is for
+	add(enforcer || !(u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")), "non-root user", orDash(u, "root (default)"))
 	add(hc.ReadonlyRootfs, "read-only root filesystem", "")
 	dropAll := false
 	for _, c := range hc.CapDrop {
@@ -367,7 +392,7 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 	add(!hc.Privileged, "not privileged", "")
 	hostNS := []string{}
 	for k, m := range map[string]string{"network": hc.NetworkMode, "pid": hc.PidMode, "ipc": hc.IpcMode} {
-		if m == "host" {
+		if m == "host" && !(enforcer && k == "pid") {
 			hostNS = append(hostNS, k)
 		}
 	}
@@ -485,7 +510,10 @@ func buildStatus(ci *containerInfo, name string, managed, falco bool, nets map[s
 			"read of service-account tokens or another process's environ -> error"+f,
 			"ptrace / setns / unshare / mount / module load / bpf -> critical"+f)
 		if pol != nil {
-			st.Policy = policyView(pol, &st, ci, peers)
+			st.Policy = policyView(pol, &st, ci, peers, enf)
+			if st.Policy.Enforced {
+				f = ""
+			}
 			st.Detections = append(st.Detections,
 				"process outside policy executables -> critical"+f,
 				"file write outside policy writable paths -> error"+f,
@@ -533,6 +561,7 @@ func printReport(r StatusReport) {
 	fmt.Fprintf(w, "Monitoring\n")
 	fmt.Fprintf(w, "  sentinel rules : %s\n", r.Monitoring["sentinel_rules"])
 	fmt.Fprintf(w, "  Falco          : %s\n", r.Monitoring["falco"])
+	fmt.Fprintf(w, "  enforcer       : %s\n", r.Monitoring["enforcer"])
 	fmt.Fprintf(w, "  policies       : %s\n", r.Monitoring["policies"])
 	fmt.Fprintf(w, "  host           : %s\n", r.Monitoring["host"])
 	fmt.Fprintf(w, "  outputs        : %s (min severity %s)\n", r.Monitoring["outputs"], r.Monitoring["min_severity"])
@@ -598,6 +627,12 @@ func printReport(r StatusReport) {
 			fmt.Fprintf(w, "    connect to  : %s\n", orDash(strings.Join(p.Connect, "; "), "none (any connection to a container is detected)"))
 			fmt.Fprintf(w, "    internet    : %s\n", orDash(strings.Join(p.Egress, "; "), "none (any outbound connection is detected)"))
 			fmt.Fprintf(w, "    always      : Docker DNS 127.0.0.11 (container names), replies on listen ports\n")
+			state := "in force"
+			if !p.Enforced {
+				state = "NOT in force: enforcer not running or container not covered"
+			}
+			fmt.Fprintf(w, "    outside it  : exec: %s | file: %s | network: %s  (%s)\n",
+				p.OnViolation[kindExec], p.OnViolation[kindFile], p.OnViolation[kindNetwork], state)
 			for _, n := range p.Notes {
 				mark := map[string]string{"ok": "[ OK ]", "warn": "[WARN]", "info": "[INFO]"}[n.Status]
 				fmt.Fprintf(w, "    %s %s: %s\n", mark, n.Name, n.Detail)

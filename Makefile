@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging status example-status policy policy-check
+.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging test-enforce test-unit bpf bpf-check status example-status policy policy-check
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -36,6 +36,20 @@ smoke:            ## Start the example and check that it answers
 
 test-logging:     ## Check that start/stop and detection logs reach syslog and the webhook
 	$(EXAMPLE)/test-logging.sh
+
+test-enforce:     ## Check that the enforcer blocks, allows and notifies as policy.yaml says (needs eBPF)
+	tests/enforce/run.sh
+	tests/enforce/example.sh
+
+test-unit:        ## Unit tests of sentinel
+	docker run --rm -v "$(CURDIR)/os/sentinel/src":/src:ro -w /src golang:1.27-trixie go test ./...
+
+# The compiled checks are committed, so building the images needs no BPF compiler.
+BPF_BUILDER := ubuntu:24.04
+bpf:              ## Rebuild the kernel checks after editing os/sentinel/bpf/enforce.bpf.c
+	docker run --rm -v "$(CURDIR)/os/sentinel":/s $(BPF_BUILDER) sh /s/bpf/build.sh /s/src/enforce.o
+bpf-check:        ## Fail if the committed kernel checks do not match their source
+	docker run --rm -v "$(CURDIR)/os/sentinel":/s:ro $(BPF_BUILDER) sh -c 'sh /s/bpf/build.sh /tmp/new.o && cmp /tmp/new.o /s/src/enforce.o && echo "enforce.o matches its source"'
 
 status:           ## Show the security status of every running container (top-level stack)
 	docker compose exec sentinel /app/sentinel status $(ARGS)

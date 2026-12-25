@@ -4,6 +4,7 @@
 //	sentinel test-event   send one synthetic detection and exit (checks the destinations)
 //	sentinel receive      test receiver for syslog / webhook (prints what it receives)
 //	sentinel status       print the security status of every running container (--json, or service names)
+//	sentinel enforce      block or allow what leaves a service's policy (eBPF; needs the `enforce` profile)
 //	sentinel policy      check or compile service policies (policy.yaml) into Falco rules
 //	sentinel healthcheck  health check (for images without a shell)
 package main
@@ -41,12 +42,14 @@ func main() {
 		err = receive()
 	case "healthcheck":
 		err = healthcheck()
+	case "enforce":
+		err = enforce(os.Args[2:])
 	case "policy":
 		err = policyCmd(os.Args[2:])
 	case "status":
 		err = status(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (run | status | policy | test-event | receive | healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (run | enforce | status | policy | test-event | receive | healthcheck)", cmd)
 	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
@@ -74,7 +77,8 @@ func run() error {
 
 	// Endpoint for Falco alerts, and the health check
 	mux := http.NewServeMux()
-	mux.Handle("/falco", falcoHandler(d))
+	mux.Handle("/falco", falcoHandler(d, cachedPolicies(5*time.Second)))
+	mux.Handle("/enforcer", enforcerHandler(d))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	srv := &http.Server{Addr: envOr("SENTINEL_LISTEN", ":2801"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

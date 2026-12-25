@@ -5,6 +5,7 @@ executables:
   - /app/sentinel
 writable:
   - /tmp
+  - /etc/hardbase/policies  # `policy compile` (one-shot)
 network:
   listen:
     - 2801/tcp            # Falco alerts
@@ -19,3 +20,5 @@ network:
   egress:
     - note: syslog / SIEM on the internet
       ports: [514/udp, 514/tcp, 601/tcp, 6514/tcp, 443/tcp]
+on_violation:
+  network: { action: allow }   # SYSLOG_ADDR / WEBHOOK_URL may use any port; blocking would silence the alerts

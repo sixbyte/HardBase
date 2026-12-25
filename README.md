@@ -359,6 +359,39 @@ The server itself is covered by `policies/host.yaml`, which lists the host proce
 
 These detections need Falco (`docker compose --profile falco up -d`). After editing a policy, run `make policy`; check all policies with `make policy-check`. The full format, how UDP and DNS are handled, and samples for a web server, a reverse proxy, a DNS client and a DNS server are in [policies/README.md](policies/README.md).
 
+## Blocking what the policy does not allow
+
+```sh
+docker compose --profile enforce up -d
+```
+
+With the `enforce` profile the kernel refuses what a service's `policy.yaml` does not allow, before it happens, and sentinel reports it. A server process that has been taken over can then still do only what its policy permits: it cannot start another program, create a file elsewhere or open a connection the service never makes.
+
+`on_violation` sets the response for each kind of violation. Without it, everything is blocked and notified:
+
+```yaml
+# policy.yaml
+on_violation:
+  exec:    { action: block }                  # log and block (default)
+  file:    { action: allow }                  # log and allow
+  network: { action: block, notify: false }   # log and block, no notification
+```
+
+| | `action: block` (default) | `action: allow` |
+| --- | --- | --- |
+| `notify: true` (default) | refused, logged, sent to syslog / SIEM | happens, logged, sent to syslog / SIEM |
+| `notify: false` | refused, logged | happens, logged |
+
+| Kind | Covers |
+| --- | --- |
+| `exec` | Starting a program that is not in `executables`, including from memory |
+| `file` | Creating, writing, linking or renaming a file outside `writable` |
+| `network` | Connecting or sending outside `connect` / `egress`, listening outside `listen`, ICMP and raw sockets |
+
+Attempts that the image already stops, such as `/bin/sh` or a write to the read-only root, are reported as well.
+
+It needs cgroup v2 and a kernel 5.15+ with BTF (the default on current Ubuntu, Debian and RHEL). Falco is not required. `make status` shows whether each check works on the host and which policies are in force; `make test-enforce` tests blocking, allowing and notification end to end. Limits and details: [policies/README.md](policies/README.md#blocking-and-notification-on_violation).
+
 ## Security monitoring and log output
 
 sentinel runs with the OS layer and reports these events:
@@ -369,6 +402,8 @@ sentinel runs with the OS layer and reports these events:
 | `detection.container_exec`: `docker exec` into a container (health checks are ignored) | high for HardBase images | Docker events |
 | `detection.hardening_violation`: a HardBase image running privileged, as root, with a writable root, extra capabilities, host namespaces or the Docker socket | high | Docker events |
 | `detection.runtime`: anything outside the service policy (process, write, listening port, internal connection, internet connection), failed command execution, fileless execution, credential read, privileged syscall | warning to critical | Falco (optional) |
+| `detection.policy_violation`: something outside the service policy, with `action` (`blocked` / `allowed`) and `blocked_by` (`policy` / `image`) | medium to critical | Enforcer (optional) |
+| `agent.enforcer_start` / `degraded` / `failed` / `stop` / `error` | info to high | Enforcer (optional) |
 | `agent.start` / `stop` / `heartbeat` / `docker_disconnected` | info to medium | sentinel |
 | `audit.status_viewed`: someone ran `sentinel status` | info | Docker events |
 
@@ -512,6 +547,7 @@ Install the [Renovate GitHub App](https://github.com/apps/renovate) on the repos
 | `make smoke` | Start the example and check that it answers |
 | `make test-logging` | Log output test |
 | `make policy` / `make policy-check` | Recompile service policies (and reload Falco) / validate every policy |
+| `make test-enforce` | Test that violations are blocked, allowed and notified as configured |
 | `make status` / `make example-status` | Security status of every running container (`ARGS="--json"` or service names) |
 
 ## Roadmap

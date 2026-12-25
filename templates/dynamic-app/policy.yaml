@@ -11,3 +11,8 @@ network:
     - 8080/tcp              # TODO: ports clients connect to
   connect: []               # TODO: other containers it calls, e.g. {service: db, ports: [5432/tcp]}
   egress: []                # TODO: internet destinations; empty = any is detected
+# Outside the policy: block and notify (default). While learning what the service does:
+# on_violation:
+#   exec: { action: allow }
+#   file: { action: allow }
+#   network: { action: allow }

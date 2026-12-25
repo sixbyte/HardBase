@@ -2,7 +2,7 @@ name: images
 
 on:
   pull_request:
-    paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
+    paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "tests/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
   push:
     branches: [main]
     paths: ["os/**", "services/**", "compose.yaml", "Makefile", ".github/workflows/images.yml"]
@@ -30,12 +30,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: make lint
+      - run: make test-unit
+      - run: make bpf-check
       - run: make build
       - run: make policy-check
       - run: cd examples/full-stack && docker compose build
       - run: make scan
       - run: make smoke
       - run: make test-logging
+      - run: make example-clean
+      - run: make test-enforce
+      # The fallback for kernels that were not booted with the BPF LSM (e.g. Ubuntu defaults)
+      - run: ENFORCE_HOOKS=fmod_ret NO_BUILD=1 tests/enforce/run.sh
       - if: always()
         run: (cd examples/full-stack && docker compose --profile test logs --no-color | tail -200); make example-clean
 

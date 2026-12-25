@@ -56,6 +56,7 @@ type containerInfo struct {
 	Name  string `json:"Name"`
 	State struct {
 		Status string `json:"Status"`
+		Pid    int    `json:"Pid"`
 		Health *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`
@@ -64,6 +65,7 @@ type containerInfo struct {
 		Image        string              `json:"Image"`
 		User         string              `json:"User"`
 		Entrypoint   []string            `json:"Entrypoint"`
+		Cmd          []string            `json:"Cmd"`
 		Labels       map[string]string   `json:"Labels"`
 		ExposedPorts map[string]struct{} `json:"ExposedPorts"`
 		Healthcheck  *struct {
@@ -214,11 +216,16 @@ func (w *Watcher) Run(ctx context.Context) {
 }
 
 func (w *Watcher) stream(ctx context.Context, since string) (string, error) {
+	return w.dc.events(ctx, since, func(ev dockerEvent) { w.handle(ctx, ev) })
+}
+
+// events reads container events until the stream ends and returns the time of the last one.
+func (c *DockerClient) events(ctx context.Context, since string, handle func(dockerEvent)) (string, error) {
 	q := url.Values{}
 	q.Set("since", since)
 	q.Set("filters", `{"type":["container"]}`)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, w.dc.base+"/events?"+q.Encode(), nil)
-	resp, err := w.dc.client.Do(req)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/events?"+q.Encode(), nil)
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -237,7 +244,7 @@ func (w *Watcher) stream(ctx context.Context, since string) (string, error) {
 		if ev.TimeNano > 0 {
 			last = fmt.Sprintf("%d.%09d", ev.TimeNano/1e9, ev.TimeNano%1e9+1)
 		}
-		w.handle(ctx, ev)
+		handle(ev)
 	}
 	return last, sc.Err()
 }
@@ -357,6 +364,7 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 	}
 	var v []string
 	hc := ci.HostConfig
+	enforcer := isEnforcer(ci) // needs root and the host PID namespace to load and apply kernel checks
 	if hc.Privileged {
 		v = append(v, "privileged")
 	}
@@ -372,7 +380,7 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 	if !hc.ReadonlyRootfs {
 		v = append(v, "rootfs_writable")
 	}
-	if u := ci.Config.User; u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:") {
+	if u := ci.Config.User; !enforcer && (u == "" || u == "0" || u == "root" || strings.HasPrefix(u, "0:")) {
 		v = append(v, "runs_as_root")
 	}
 	nnp := false
@@ -385,7 +393,7 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 		v = append(v, "no_new_privileges_missing")
 	}
 	for k, m := range map[string]string{"network": hc.NetworkMode, "pid": hc.PidMode, "ipc": hc.IpcMode} {
-		if m == "host" {
+		if m == "host" && !(enforcer && k == "pid") {
 			v = append(v, "host_"+k)
 		}
 	}
@@ -404,6 +412,12 @@ func (w *Watcher) checkHardening(ctx context.Context, id string) {
 		Service: ci.Config.Labels["com.docker.compose.service"], Project: ci.Config.Labels["com.docker.compose.project"]}
 	ev.Details = map[string]string{"violations": strings.Join(v, ",")}
 	w.out.Emit(ev)
+}
+
+// isEnforcer recognises the `sentinel enforce` container. Its other settings are still checked.
+func isEnforcer(ci *containerInfo) bool {
+	return len(ci.Config.Entrypoint) == 1 && ci.Config.Entrypoint[0] == "/app/sentinel" &&
+		len(ci.Config.Cmd) > 0 && ci.Config.Cmd[0] == "enforce"
 }
 
 // ScanRunning checks the containers that are already running when sentinel starts.

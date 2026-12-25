@@ -50,11 +50,58 @@ network:
     - host: api.example.com  #   DNS name, or
       ports: [443/tcp]
     - cidr: 203.0.113.0/24   #   address range
+on_violation:                # what to do outside the policy; optional, these are the defaults
+  exec:    { action: block, notify: true }   # a program not in executables
+  file:    { action: block, notify: true }   # creating or writing a file outside writable
+  network: { action: block, notify: true }   # listen, connect and egress
 ```
 
 Every entry of `connect` and `egress` may have `service` / `host` / `cidr`, `ports` and `note`. An entry with only `ports` allows those ports to any address.
 
 Check your policies with `make policy-check`. After editing one on a running system, run `make policy` (recompiles and restarts Falco). A policy with an error stops `docker compose up` with a message that names the file and field.
+
+### Blocking and notification (`on_violation`)
+
+| Setting | Values | Effect |
+| --- | --- | --- |
+| `action` | `block` (default) | Log it and refuse it: the program gets `Operation not permitted` |
+| | `allow` | Log it and let it happen |
+| `notify` | `true` (default) | Send it to syslog and the webhook |
+| | `false` | Only write it to sentinel's log (`docker compose logs sentinel`) |
+
+Every violation is logged, whatever the settings. Blocking is done by the enforcer:
+
+```sh
+docker compose --profile enforce up -d
+```
+
+The enforcer puts the policy of every running HardBase container into eBPF checks that decide inside the kernel, before the action takes effect. That is what contains a compromised server process: it is a permitted program, but starting another one, dropping a file or calling out from it is still checked. The compromise itself is not detected, and neither is anything the policy permits.
+
+```mermaid
+flowchart LR
+    act["process in a container<br/>execve, open, connect, ..."] --> chk{"kernel check<br/>in the policy?"}
+    chk -->|yes| go["proceeds"]
+    chk -->|"no, action: block"| no["refused (EPERM)"]
+    chk -->|"no, action: allow"| go2["proceeds"]
+    no --> log["enforcer → sentinel: log"]
+    go2 --> log
+    log -->|"notify: true"| siem["syslog / SIEM webhook"]
+```
+
+Details:
+
+- **Attempts the image already stops** (no `/bin/sh`, `noexec` mounts, read-only root) are reported too, with `"blocked_by":"image"`. `action: allow` does not undo the image hardening: they stay blocked.
+- **Private and public destinations**: like the Falco rules, `connect` entries open private addresses by port, `egress` entries public ones. `host` names are resolved every 30 seconds and addresses are kept for an hour; for services behind a large CDN, use `cidr` or `ports`. Wildcard names cannot be enforced.
+- **Other socket types** (ICMP, SCTP, raw) cannot be described in a policy and count as `network` violations.
+- **Repeats**: an identical violation is sent once a minute per container, with a count of the rest (`detection.policy_repeated`).
+- **Changes** to a policy take effect within 30 seconds of `make policy`. The first moments of a container (until the enforcer has seen its start event) are not covered; the image hardening is.
+- **If the enforcer crashes**, the checks stay in force for running containers. Stopping it (`docker compose stop enforcer`) removes them and is reported.
+
+Requirements: cgroup v2 and a kernel with BTF, 5.15 or newer. The BPF LSM is used when it is active (`bpf` in `/sys/kernel/security/lsm`); otherwise the same checks attach with `fmod_ret`, so no boot parameter is needed. On start the enforcer tries one forbidden action of each kind and reports the result (`agent.enforcer_start`, or `agent.enforcer_degraded` when a check does not work); `make status` shows it.
+
+The enforcer runs as root with four capabilities (`BPF`, `PERFMON`, `NET_ADMIN`, `SYS_PTRACE`), the host's PID namespace and no AppArmor profile, and accepts no connections.
+
+A new service: start with `action: allow`, run it through its normal work, add what is legitimate to the policy, then remove the `allow` lines.
 
 ### What is always allowed
 
@@ -65,6 +112,8 @@ Check your policies with `make policy-check`. After editing one on a running sys
   - UDP has no connections, so a server's answer is a datagram sent to the client's address and would look outbound. Answers sent from a port listed in `listen` (UDP) are treated as replies.
 
 ### How each part is enforced and detected
+
+With the `enforce` profile, everything outside the policy is also refused by the kernel (see above). The table lists what applies without it.
 
 | Policy field | Enforced by | Detected by (Falco rule) | Severity |
 | --- | --- | --- | --- |

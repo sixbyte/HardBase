@@ -24,7 +24,7 @@ var falcoSeverity = map[string]Severity{
 }
 
 // falcoHandler receives Falco alerts and re-emits them in the common format.
-func falcoHandler(out *Dispatcher) http.Handler {
+func falcoHandler(out *Dispatcher, policies func() map[string]*Policy) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -58,6 +58,12 @@ func falcoHandler(out *Dispatcher) http.Handler {
 		for k, v := range a.OutputFields {
 			if strings.HasPrefix(k, "fd.") || strings.HasPrefix(k, "evt.") {
 				ev.Details[k] = fmt.Sprint(v)
+			}
+		}
+		// `notify: false` in policy.yaml applies to Falco's view of the same violation too
+		if kind := falcoKind(a.Rule, a.Tags); kind != "" {
+			if p := policyFor(policies(), ev.Container.Image); p != nil && !p.OnViolation.of(kind).notifies() {
+				ev.logOnly()
 			}
 		}
 		out.Emit(ev)

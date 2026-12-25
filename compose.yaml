@@ -115,6 +115,7 @@ services:
     cpus: 0.5
     volumes:
       - policy:/etc/hardbase/policies:ro
+      - enforcer-state:/run/hardbase:ro
     networks: [monitor, egress]
     depends_on:
       policy: { condition: service_completed_successfully }
@@ -139,6 +140,40 @@ services:
     networks: [monitor]
     depends_on: [sentinel]
     restart: unless-stopped
+
+  # Blocking (optional): `docker compose --profile enforce up -d`
+  # Refuses what policy.yaml does not allow (programs, file writes, connections) as `on_violation`
+  # says, and reports it through sentinel. Loads eBPF checks into the kernel, so it runs as root
+  # with the capabilities below, but not privileged. Same image as sentinel; opens no port.
+  enforcer:
+    <<: *hardening
+    profiles: [enforce]
+    image: ${REGISTRY:-hardbase}/sentinel:${TAG:-dev}
+    command: ["enforce"]
+    user: "0:0"
+    cap_add: [BPF, PERFMON, NET_ADMIN, SYS_PTRACE]   # load and attach the checks; look into containers
+    labels:
+      hardbase.allow-caps: "BPF,PERFMON,NET_ADMIN,SYS_PTRACE"
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined        # Docker's default profile denies /sys/fs/bpf and /proc/<pid>/root
+    pid: host
+    cgroup: host
+    environment:
+      DOCKER_HOST: tcp://docker-proxy:2375
+      HARDBASE_IMAGE_PREFIXES: ${HARDBASE_IMAGE_PREFIXES:-hardbase/,ghcr.io/sixbyte/secureos/}
+      ENFORCE_HOOKS: ${ENFORCE_HOOKS:-auto}   # auto | lsm | fmod_ret
+    mem_limit: 128m
+    cpus: 0.5
+    volumes:
+      - policy:/etc/hardbase/policies:ro
+      - enforcer-state:/run/hardbase
+      - /sys/fs/bpf:/sys/fs/bpf                       # keeps the checks in force if this container crashes
+      - /sys/kernel/security:/sys/kernel/security:ro  # which kernel security modules are active
+    networks: [monitor, egress]   # egress: resolves the host names in network.egress
+    depends_on:
+      policy: { condition: service_completed_successfully }
+      sentinel: { condition: service_started }
 
   # Test receiver for log output (syslog udp/tcp :5514, webhook :8088): `make test-logging`
   log-receiver:
@@ -289,6 +324,7 @@ networks:
 
 volumes:
   policy: {}                     # compiled service policies
+  enforcer-state: {}             # which checks work, for `make status`
   # db-data: {}                  # uncomment together with db / redis
   # db-secrets: {}
   # redis-data: {}
