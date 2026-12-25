@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HardBase</title>
-<meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, see which connections Kubernetes lets through and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
+<meta name="claude:search" content="Website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, follow an attack through a Kubernetes cluster and build a policy. Dark green-black pages with one orange accent; includes a manual, in English and Japanese.">
 <meta name="description" content="A minimal, hardened base OS for your own microservices in containers, with monitoring that reports to your SIEM. Runs on Docker and Kubernetes. Includes nginx, PostgreSQL and Redis samples.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
@@ -67,21 +67,23 @@
   <div class="head"><h2>How the parts fit together</h2>
   <p>This is the sample setup from the repository, run with Docker Compose. Your own services take the place of the web app. Follow one path at a time. The enforcer watches the containers.</p></div>
   <div class="map">
-    <div><div class="seg" id="flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="attack">A blocked attack</button><button type="button" data-f="exec">An operator’s docker exec</button></div></div>
+    <div><div class="seg" id="map-flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="attack">A blocked attack</button><button type="button" data-f="exec">An operator’s docker exec</button></div></div>
     <div id="map"></div>
-    <ol class="steps" id="steps"></ol>
+    <ol class="steps" id="map-steps"></ol>
   </div>
 </section>
 
 <section class="band deep" id="kubernetes">
   <div class="head"><h2>The same images run on Kubernetes</h2>
-  <p>The <code>policy.yaml</code> files become NetworkPolicies, so each pod reaches only the services it lists. Pick a pod to see which connections get through.</p></div>
-  <div class="net">
-    <div><h3>Connect from</h3><div class="seg" id="from" role="group" aria-label="Connect from"></div></div>
-    <div class="wires" id="wires" aria-live="polite"></div>
+  <p>A node is one server, and a pod is what Kubernetes runs on it: here one service each, like a service in Docker Compose. Every node gets its own monitoring pod, which holds the enforcer and sentinel. Follow an attack on nginx to see what they do.</p></div>
+  <div class="map">
+    <div><div class="seg" id="kmap-flows" role="group" aria-label="Path"><button type="button" data-f="request">A normal request</button><button type="button" data-f="report">An attack, reporting only (default)</button><button type="button" data-f="block">An attack, with blocking on</button></div></div>
+    <div id="kmap"></div>
+    <ol class="steps" id="kmap-steps"></ol>
   </div>
-  <p class="small">These are the rules of the sample setup. CI tries them on a Kubernetes test cluster, apart from three that lead back from PostgreSQL and Redis. They need a network plugin that enforces NetworkPolicy. DNS lookups are left out of the picture: nginx and the web app may make them.</p>
+  <p class="small">Two nodes are drawn as an example, and Kubernetes decides which pod runs where. Our tests use a cluster with one node; monitoring and blocking on several nodes has not been tested yet. NetworkPolicies need a network plugin that enforces them. DNS lookups by nginx and the web app are allowed and not drawn.</p>
   <div class="facts">
+    <div><h3>Each pod reaches only its own list</h3><p>The <code>policy.yaml</code> files become NetworkPolicies. A database cannot connect to anything, and only the web app can connect to it.</p></div>
     <div><h3>Weaker pods are refused</h3><p>The API server rejects a pod that runs as root, has a writable root filesystem or carries a service account token.</p></div>
     <div><h3>One monitoring pod per node</h3><p>It reports container starts and stops, weak settings and every step outside a policy to syslog or your SIEM.</p></div>
     <div><h3>One line turns on blocking</h3><p>By default the monitoring only reports. Add the blocking component, and the kernel refuses what a policy does not allow.</p></div>
