@@ -63,30 +63,12 @@ It also stops with an error if a workload mounts a writable path or opens a port
 - **enforcer** follows the containers of its node and loads the kernel checks. In its mode `report` they let everything happen.
 - **sentinel** receives the enforcer's events over localhost and sends them to its log, syslog and a webhook.
 
-The settings go into an overlay of your own:
-
-```yaml
-# kustomization.yaml
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources: [../monitoring]          # k8s/monitoring
-images:
-  - { name: hardbase/sentinel, newName: ghcr.io/<owner>/hardbase/sentinel, newTag: <version or commit> }
-configMapGenerator:
-  - name: sentinel-config
-    namespace: hardbase-system
-    behavior: merge
-    literals:
-      - SYSLOG_ADDR=tls://siem.example.com:6514
-      - WEBHOOK_URL=https://siem.example.com/ingest
-```
-
-Use the image of the same version or commit as your checkout, and at least the first version after 25 December 2026: older images cannot run on
-Kubernetes. `overlays/monitoring-local` uses the image built on this machine. The other settings are those of `.env` ([README](../README.md#security-monitoring-and-log-output)); put `WEBHOOK_AUTH`
-into a Secret named `sentinel-secrets` in the namespace `hardbase-system`.
+Set `SYSLOG_ADDR` and `WEBHOOK_URL` in `overlays/monitoring-ghcr/kustomization.yaml`, or in an overlay of your own that uses it as its `resources`. Without them the
+events only go to sentinel's log. The other settings are those of `.env` ([README](../README.md#security-monitoring-and-log-output)); put `WEBHOOK_AUTH` into a Secret
+named `sentinel-secrets` in the namespace `hardbase-system`. `overlays/monitoring-local` uses the image built on this machine.
 
 ```sh
-kubectl apply -k <your overlay>
+kubectl apply -k k8s/overlays/monitoring-ghcr
 kubectl -n hardbase-system rollout status daemonset/hardbase-monitor
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel test-event   # does it reach the SIEM?
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- /app/sentinel status       # one node; add a pod name to filter
@@ -126,7 +108,7 @@ After editing a `policy.yaml`, run `make k8s-policy` and apply the overlay again
 
 ## Update
 
-Set `newTag` to the new version (or commit) for all images and apply the overlay again. PostgreSQL and Redis run one replica each and restart
+Set `newTag` to the new version (or commit) for all images, in `overlays/ghcr` and `overlays/monitoring-ghcr`, and apply the overlay again. PostgreSQL and Redis run one replica each and restart
 once. This set has no replication, backup or failover: use an operator or a managed database if you need them.
 
 ## Test
@@ -136,7 +118,7 @@ cluster. It checks that the services answer, that traffic outside `policy.yaml` 
 weaker pods are refused, that data survives a restart, and that the monitoring reports violations to syslog and a webhook without blocking them.
 
 CI runs it on the versions listed in `.github/workflows/images.yml`, on amd64. Not tested yet, as of 25 December 2026: arm64, Amazon EKS and
-other managed clusters, network volumes (kind uses a directory on the node), pulling through `overlays/ghcr`, monitoring on several nodes, and monitoring with a container runtime other than containerd.
+other managed clusters, network volumes (kind uses a directory on the node), pulling through the `ghcr` overlays, monitoring on several nodes, and monitoring with a container runtime other than containerd.
 
 ### Amazon EKS
 

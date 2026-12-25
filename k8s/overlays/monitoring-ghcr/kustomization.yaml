@@ -1,0 +1,14 @@
+# Monitoring with the image published by CI. newTag is a released version or a commit on main; use the
+# same one as in overlays/ghcr. Set where the logs go here (k8s/README.md, "Monitoring").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../monitoring]
+images:
+  - { name: hardbase/sentinel, newName: ghcr.io/sixbyte/hardbase/sentinel, newTag: aa6b32d99918ab5f3abd345d4374298a51ee4fca }
+configMapGenerator:
+  - name: sentinel-config
+    namespace: hardbase-system
+    behavior: merge
+    literals:
+      - SYSLOG_ADDR=    # udp://host:514, tcp://host:514 or tls://host:6514
+      - WEBHOOK_URL=    # https://siem.example.com/ingest
