@@ -396,6 +396,16 @@ static __always_inline int check_open(struct file *f)
 	return check_write(NULL, BPF_CORE_READ(f, f_path.mnt), d, NULL, OP_OPEN);
 }
 
+// open(O_CREAT) asks for permission to create before it has looked the name up, unless the name is
+// cached. Nothing can be created in proc, so there the question is always about an existing entry
+// (nginx opening /dev/stdout = /proc/self/fd/1); check_open judges the open itself.
+static __always_inline int check_create(struct path *dir, struct dentry *d)
+{
+	if (BPF_CORE_READ(dir, dentry, d_inode, i_sb, s_magic) == PROC_SUPER_MAGIC)
+		return 0;
+	return check_write(dir, 0, 0, d, OP_CREATE);
+}
+
 static __always_inline int port_listed(__u64 cgid, __u8 proto, __u16 port)
 {
 	struct listen_key k = { .cgid = cgid, .port = port, .proto = proto };
@@ -443,7 +453,7 @@ HOOKS(exec, "bprm_check_security", "security_bprm_check", ARGS(struct linux_binp
 HOOKS(open, "file_open", "security_file_open", ARGS(struct file *f), check_open(f))
 HOOKS(mknod, "path_mknod", "security_path_mknod",
       ARGS(struct path *dir, struct dentry *d, unsigned short mode, unsigned int dev),
-      check_write(dir, 0, 0, d, OP_CREATE))
+      check_create(dir, d))
 HOOKS(mkdir, "path_mkdir", "security_path_mkdir",
       ARGS(struct path *dir, struct dentry *d, unsigned short mode), check_write(dir, 0, 0, d, OP_MKDIR))
 HOOKS(symlink, "path_symlink", "security_path_symlink",

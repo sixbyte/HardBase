@@ -33,7 +33,7 @@ expect() { # $1=probe $2="name=result ..."
     if grep -qx "$e" <<<"$out"; then ok "$1: $e"; else bad "$1: want $e, got $(grep "^${e%%=*}=" <<<"$out" || echo nothing)"; fi
   done
 }
-inside="exec-listed=ok write-listed=ok write-dev=ok connect-loopback=ok connect-listed=ok exec-missing=ENOENT write-readonly=EROFS"
+inside="exec-listed=ok write-listed=ok write-dev=ok reopen-proc-fd=ok connect-loopback=ok connect-listed=ok exec-missing=ENOENT write-readonly=EROFS"
 blocked="exec-unlisted=EPERM write-unlisted=EPERM mkdir-unlisted=EPERM symlink-unlisted=EPERM connect-unlisted=EPERM connect-internet=EPERM udp-unlisted=EPERM listen-unlisted=EPERM icmp-socket=EPERM"
 echo "==> What the kernel did"
 expect block "$inside $blocked"
@@ -57,7 +57,7 @@ for x in ENOENT:'/bin/sh' EROFS:'/etc/file'; do
   grep -F 'probe-block-1' <<<"$received" | grep -F '"blocked_by":"image"' | grep -qF "\"path\":\"${x#*:}\"" \
     && ok "block: attempt stopped by the image is reported (${x#*:})" || bad "block: ${x#*:} not reported"
 done
-grep -qE 'exec-listed|/app/probe noop' <<<"$received" && bad "a permitted action was reported" || ok "permitted actions are not reported"
+grep -qE 'exec-listed|/app/probe noop|"path":"/proc/' <<<"$received" && bad "a permitted action was reported" || ok "permitted actions are not reported"
 
 echo "==> Sample event"
 { grep -F '[webhook]' <<<"$received" || true; } | head -1 | cut -c1-700 || true
