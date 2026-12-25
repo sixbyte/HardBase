@@ -215,7 +215,7 @@ make status ARGS=--json                                  # スクリプト用</p
 <section id="production">
 <h2>本番環境で使う</h2>
 <p>本番サーバではイメージをビルドしません。一度だけビルドしてレジストリに公開し、バージョンを固定して使います。</p>
-<div class="note"><p>2026年12月25日の時点では、GitHubのレジストリにある公式のHardBaseイメージは、サインインせずに取得できませんでした。取得できるようになるまでは、リポジトリをフォークし、ご自身のレジストリに公開してください。フォークの<code>main</code>で<code>images</code>ワークフローを実行すると、ビルド、検査、署名まで行います。</p></div>
+<div class="note"><p>公式のHardBaseイメージは公開されています。<code>&lt;owner&gt;</code>を<code>sixbyte</code>にすれば、サインインせずに取得できます。独自のイメージを公開するには、リポジトリをフォークしてください。フォークの<code>main</code>で<code>images</code>ワークフローを実行すると、ビルド、検査、署名まで行います。</p></div>
 <ol><li><code>.env</code>に、レジストリと固定するバージョンを書きます。</li></ol>
 <div class="code"><pre>REGISTRY=ghcr.io/&lt;owner&gt;/hardbase
 TAG=&lt;git sha&gt;</pre></div>
