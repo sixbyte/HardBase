@@ -5,7 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../examples/full-stack"
 C="docker compose --progress quiet --profile enforce"
-trap '$C down -v --remove-orphans >/dev/null 2>&1' EXIT
+report() { # what the enforcer saw, before everything is removed
+  [ $? -eq 0 ] || $C logs --no-log-prefix sentinel | grep -E 'policy_violation|enforcer' | cut -c1-900 | head -40
+}
+trap 'report; $C down -v --remove-orphans >/dev/null 2>&1' EXIT
 
 $C up -d ${NO_BUILD:+--no-build} --wait
 # Restart with the enforcer already running, so that start-up is covered too

@@ -35,6 +35,7 @@
 
 #define PATH_BUF 1024      // must be a power of two
 #define KEY_PATH 128       // longest path in a policy
+#define PROC_SUPER_MAGIC 0x9fa0
 #define MAX_DEPTH 48       // deepest path that can be checked; deeper is outside the policy
 
 // ---- kernel types: only the fields used, relocated at load time ----
@@ -210,8 +211,10 @@ static __always_inline int prepend(struct scratch *s, struct dentry *d, int slas
 
 // Writes the path of `last` (a name about to be created in dentry; may be NULL) below
 // mnt/dentry into s->buf, starting at s->off. Returns 1 when the path is inside the
-// container's own mount namespace, 0 when it is not (memfd, detached mount, another
-// namespace) or is too long to check. 0 never matches a policy.
+// container's own mount namespace, INTERNAL for objects that are files only inside the kernel
+// (pidfd, memfd), and 0 for anything else (detached mount, another namespace, too long to
+// check). Only 1 can match a policy.
+#define INTERNAL 2
 static __always_inline int build_path(struct scratch *s, struct container *c, struct vfsmount *mnt,
 				      struct dentry *dentry, struct dentry *last)
 {
@@ -236,6 +239,8 @@ static __always_inline int build_path(struct scratch *s, struct container *c, st
 				bpf_core_read(&ns, sizeof(ns), &mns->ns.inum); // 0 if detached
 				if (s->off == PATH_BUF - 1)
 					prepend(s, dentry, 0);
+				if ((long)mns < 0 && (long)mns >= -4095) // MNT_NS_INTERNAL
+					return INTERNAL;
 				return ns == c->mntns && c->mntns != 0;
 			}
 			dentry = BPF_CORE_READ(m, mnt_mountpoint);
@@ -268,24 +273,32 @@ static __noinline int exec_allowed(struct scratch *s, __u64 cgid)
 	return bpf_map_lookup_elem(&paths, k) != NULL;
 }
 
-// /proc/<own pid>/...: a process changing its own settings, not a file being written
-static __always_inline int own_proc(struct scratch *s)
+// /proc/<own pid>/...: a process changing its own settings, not a file being written. Judged by the
+// filesystem and not by the path, because runc opens it through a private, detached proc mount.
+static __always_inline int own_proc(struct dentry *d)
 {
 	struct task_struct *t = (void *)bpf_get_current_task();
 	struct pid *pid = BPF_CORE_READ(t, group_leader, thread_pid);
 	__u32 level = BPF_CORE_READ(pid, level), nr = 0, want = 0;
 	__u32 sz = bpf_core_type_size(struct upid);
+	char name[12] = {};
 
-	if (at(s, 0) != '/' || at(s, 1) != 'p' || at(s, 2) != 'r' || at(s, 3) != 'o' || at(s, 4) != 'c' || at(s, 5) != '/')
+	if (BPF_CORE_READ(d, d_inode, i_sb, s_magic) != PROC_SUPER_MAGIC)
 		return 0;
+	for (int i = 0; i < 8; i++) { // up to the entry just below the root of proc
+		struct dentry *up = BPF_CORE_READ(d, d_parent);
+		if (up == BPF_CORE_READ(up, d_parent))
+			break;
+		d = up;
+	}
+	bpf_probe_read_kernel_str(name, sizeof(name), BPF_CORE_READ(d, d_name.name));
 	bpf_probe_read_kernel(&want, sizeof(want),
 			      (void *)pid + bpf_core_field_offset(struct pid, numbers) + level * sz +
 			      bpf_core_field_offset(struct upid, nr));
-	for (int i = 6; i < 16; i++) {
-		char ch = at(s, i);
-		if (ch < '0' || ch > '9')
-			return ch == '/' && i > 6 && nr == want;
-		nr = nr * 10 + (ch - '0');
+	for (int i = 0; i < 10; i++) {
+		if (name[i] < '0' || name[i] > '9')
+			return name[i] == 0 && i > 0 && nr == want;
+		nr = nr * 10 + (name[i] - '0');
 	}
 	return 0;
 }
@@ -295,8 +308,6 @@ static __noinline int write_allowed(struct scratch *s, __u64 cgid)
 	struct path_key *k = &s->key;
 
 	if (at(s, 0) == '/' && at(s, 1) == 'd' && at(s, 2) == 'e' && at(s, 3) == 'v' && at(s, 4) == '/')
-		return 1;
-	if (own_proc(s))
 		return 1;
 	__builtin_memset(k, 0, sizeof(*k));
 	k->cgid = cgid;
@@ -340,7 +351,7 @@ static __noinline int check_exec(struct linux_binprm *bprm)
 	if (!s) // out of memory: refuse rather than let it through
 		return report_path(NULL, cgid, KIND_EXEC, 0, c->exec);
 	f = BPF_CORE_READ(bprm, file);
-	if (build_path(s, c, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry), NULL) &&
+	if (build_path(s, c, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry), NULL) == 1 &&
 	    exec_allowed(s, cgid))
 		return 0;
 	ret = report_path(s, cgid, KIND_EXEC, 0, c->exec);
@@ -354,6 +365,7 @@ static __noinline int check_write(struct path *p, struct vfsmount *mnt, struct d
 	__u64 cgid;
 	struct container *c = current_container(&cgid);
 	struct scratch *s;
+	int where;
 
 	if (!c || is_runtime(c, current_mntns()))
 		return 0;
@@ -364,18 +376,24 @@ static __noinline int check_write(struct path *p, struct vfsmount *mnt, struct d
 		mnt = BPF_CORE_READ(p, mnt);
 		dentry = BPF_CORE_READ(p, dentry);
 	}
-	if (build_path(s, c, mnt, dentry, last) && write_allowed(s, cgid))
+	where = build_path(s, c, mnt, dentry, last);
+	if (where == INTERNAL || (where == 1 && write_allowed(s, cgid))) // running a memfd is caught by check_exec
 		return 0;
 	return report_path(s, cgid, KIND_FILE, op, c->file);
 }
 
 static __always_inline int check_open(struct file *f)
 {
+	struct dentry *d;
+
 	if (!(BPF_CORE_READ(f, f_mode) & FMODE_WRITE))
 		return 0;
 	if ((BPF_CORE_READ(f, f_inode, i_mode) & S_IFMT) != S_IFREG) // devices, pipes
 		return 0;
-	return check_write(NULL, BPF_CORE_READ(f, f_path.mnt), BPF_CORE_READ(f, f_path.dentry), NULL, OP_OPEN);
+	d = BPF_CORE_READ(f, f_path.dentry);
+	if (own_proc(d))
+		return 0;
+	return check_write(NULL, BPF_CORE_READ(f, f_path.mnt), d, NULL, OP_OPEN);
 }
 
 static __always_inline int port_listed(__u64 cgid, __u8 proto, __u16 port)

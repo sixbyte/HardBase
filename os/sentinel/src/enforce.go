@@ -16,9 +16,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -27,11 +31,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"os/exec"
-	"os/signal"
-
-	"net"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -370,31 +369,46 @@ func (e *Enforcer) managed(image string) bool {
 	return false
 }
 
-// resolve returns the addresses of name, including recent ones that DNS has rotated out.
-func (e *Enforcer) resolve(name string) []netip.Addr {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	seen := e.names[name]
-	if seen == nil {
-		seen = map[netip.Addr]time.Time{}
-		e.names[name] = seen
+// refreshNames looks up every egress host of every policy, not only the running ones, so that a
+// container that starts never waits for DNS before its policy is in force.
+func (e *Enforcer) refreshNames(ctx context.Context) {
+	names := map[string]bool{}
+	for _, p := range e.policies() {
+		for _, pe := range p.Network.Egress {
+			if pe.Host != "" && !strings.Contains(pe.Host, "*") {
+				names[pe.Host] = true
+			}
+		}
 	}
-	as, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
-	if err != nil {
-		slog.Warn("cannot resolve egress host", "host", name, "err", err)
-	}
-	for _, a := range as {
-		seen[a.Unmap()] = time.Now()
-	}
-	var out []netip.Addr
-	for a, t := range seen {
-		if len(as) > 0 && time.Since(t) > hostNameKeep {
-			delete(seen, a)
+	for name := range names {
+		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		as, err := net.DefaultResolver.LookupNetIP(lctx, "ip", name)
+		cancel()
+		if err != nil {
+			slog.Warn("cannot resolve egress host; keeping the known addresses", "host", name, "err", err)
 			continue
 		}
-		out = append(out, a)
+		e.mu.Lock()
+		seen := e.names[name]
+		if seen == nil {
+			seen = map[netip.Addr]time.Time{}
+			e.names[name] = seen
+		}
+		for _, a := range as {
+			seen[a.Unmap()] = time.Now()
+		}
+		for a, t := range seen { // DNS rotates addresses: keep recent ones
+			if time.Since(t) > hostNameKeep {
+				delete(seen, a)
+			}
+		}
+		e.mu.Unlock()
 	}
-	return out
+}
+
+// resolve returns the known addresses of name. The caller holds e.mu.
+func (e *Enforcer) resolve(name string) []netip.Addr {
+	return slices.Collect(maps.Keys(e.names[name]))
 }
 
 func b2u(allow bool) uint8 {
@@ -902,6 +916,7 @@ func enforce(args []string) error {
 	}
 	defer rd.Close()
 	e.checks = e.selfTest()
+	e.refreshNames(ctx)
 	e.reconcile(ctx)
 	if err := k.pinLinks(); err != nil {
 		e.missing = append(e.missing, fmt.Sprintf("checks end if the enforcer crashes (cannot pin in %s: %v)", pinRoot, err))
@@ -933,6 +948,7 @@ func enforce(args []string) error {
 	for {
 		select {
 		case <-t.C:
+			e.refreshNames(ctx)
 			e.reconcile(ctx)
 			if n := e.limit.flush(time.Now()); n > 0 {
 				ev := newEvent("detection", "detection.policy_repeated", SevMedium, "enforcer",
