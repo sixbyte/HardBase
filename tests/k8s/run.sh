@@ -157,7 +157,6 @@ answer "Redis" "v" "$got"
 echo "==> Monitoring"
 monitor() { kubectl -n hardbase-system "$1" daemonset/hardbase-monitor "${@:2}"; }
 kubectl -n outside debug other --image=$tools --container=dbg --profile=restricted -- sleep 1 >/dev/null 2>&1 || true
-shell=$(kubectl -n hardbase exec deployment/web -- /bin/sh -c id 2>&1 || true)
 kubectl -n outside wait --for=jsonpath='{.status.phase}'=Succeeded pod/probe-block pod/probe-quiet --timeout=60s >/dev/null
 sleep 4   # the kubelet reports to the API server, the enforcer to sentinel, sentinel to the receiver
 received=$(kubectl -n outside logs log-receiver)
@@ -205,14 +204,13 @@ else
     has "file outside the policy reaches $via" "$received" "$via" '"rule":"policy-file"' '"action":"allowed"' '"path":"/data/file"' '"pod":"probe-block"'
     has "connection outside the policy reaches $via" "$received" "$via" '"rule":"policy-network"' '"action":"allowed"' '"destination":"192.0.2.1:443"' '"pod":"probe-block"'
     has "port outside the policy reaches $via" "$received" "$via" '"rule":"policy-network"' '"action":"allowed"' '"port":"9999"' '"pod":"probe-block"'
-    has "kubectl exec of a shell reaches $via" "$received" "$via" '"rule":"policy-exec"' '"blocked_by":"image"' '"path":"/bin/sh"' '"service":"web"'
+    has "a program that tries to start a shell reaches $via" "$received" "$via" '"rule":"policy-exec"' '"blocked_by":"image"' '"path":"/bin/sh"' '"pod":"probe-block"'
     hasnot "notify: false is not sent to $via" "$received" "$via" policy_violation '"pod":"probe-quiet"'
   done
   has "notify: false is in the log" "$logged" policy_violation '"pod":"probe-quiet"'
-  hasnot "no alert for what the policies allow, cluster DNS included" "$(grep -vF '"path":"/bin/sh"' <<<"$logged")" policy_violation '"namespace":"hardbase'
+  hasnot "no alert for what the policies allow, cluster DNS included" "$logged" policy_violation '"namespace":"hardbase'
   hasnot "no alert for what the probe may do" "$logged" policy_violation ':53"' '"protocol":"udp"' '"direction":"internal"'
 fi
-[ -n "$shell" ] || bad "kubectl exec of a shell printed nothing"
 
 rm -r "$tmp"
 [ $fail = 0 ] && echo "Kubernetes test: all passed"

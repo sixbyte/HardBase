@@ -99,7 +99,7 @@ What it reports:
 | Start, stop, exit code, out of memory, no longer ready | every container |
 | Debug container added to a running pod (`kubectl debug`) | every container |
 | Settings that break the hardening | HardBase images |
-| Program, file write, connection or port outside `policy.yaml`, and attempts the image itself stopped (such as starting a shell) | HardBase images |
+| Program, file write, connection or port outside `policy.yaml`, and attempts that the image itself stops (a program in the container tries to start a shell) | HardBase images |
 | The enforcer cannot read the API, or a kernel check does not work | each node |
 
 What to know before you use it:
@@ -107,7 +107,8 @@ What to know before you use it:
 - **The kernel checks need** cgroup v2 and a kernel 5.15+ with BTF. Without them the log says `agent.enforcer_failed` or `agent.enforcer_degraded`, and
   the rest of the table still works.
 - **The first seconds of a container are not checked.** Kubernetes reports a start about a second late.
-- **`kubectl exec` is not reported as such**, only a program outside the policy that it starts. Record it with the API server's audit log.
+- **`kubectl exec` is not reported**, also when it fails because the image has no shell. Record it with the API server's audit log. A program outside
+  the policy that it does start is reported.
 - **The enforcer is powerful.** It runs as root with `BPF`, `PERFMON`, `NET_ADMIN` and `SYS_PTRACE` and sees all processes of the node, but it is not privileged,
   cannot reach the container runtime, and may only list and watch pods. RBAC cannot limit that to one node, and pod objects include plain environment
   variables: the enforcer ignores them, but keep secrets in Secrets.
