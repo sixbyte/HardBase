@@ -1,0 +1,21 @@
+# The enforcer reads pods, and nothing else. RBAC cannot limit this to the pods of one node.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hardbase-monitor
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hardbase-monitor
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hardbase-monitor
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: hardbase-monitor }
+subjects:
+  - { kind: ServiceAccount, name: hardbase-monitor, namespace: hardbase-system }

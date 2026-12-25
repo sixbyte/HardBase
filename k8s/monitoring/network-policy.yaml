@@ -1,0 +1,8 @@
+# Nothing connects to the monitoring pods. Outbound stays open: the API server and your SIEM.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

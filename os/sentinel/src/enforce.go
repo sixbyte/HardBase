@@ -1,7 +1,7 @@
 package main
 
-// `sentinel enforce`: the only part of HardBase that reads Docker. It reports what containers do
-// to sentinel (docker.go, report.go) and, unless -mode is observe, loads the kernel checks
+// `sentinel enforce`: the only part of HardBase that reads Docker or the Kubernetes API. It reports what containers do
+// to sentinel (docker.go, kube.go, report.go) and, unless -mode is observe, loads the kernel checks
 // (../bpf/enforce.bpf.c) and gives them the policy of every running HardBase container.
 //
 // The checks run in the kernel and are pinned in /sys/fs/bpf, so they stay in force if this
@@ -132,7 +132,7 @@ var hookNames = []string{"exec", "open", "mknod", "mkdir", "symlink", "link", "r
 
 // loadKernel loads and attaches everything. The network checks are required; the others are
 // optional because older kernels lack them, and what is missing is reported.
-func loadKernel(prefer string) (*kernel, []string, error) {
+func loadKernel(prefer, cgroups string) (*kernel, []string, error) {
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(enforceObject))
 	if err != nil {
 		return nil, nil, err
@@ -163,7 +163,7 @@ func loadKernel(prefer string) (*kernel, []string, error) {
 		return nil, nil, fmt.Errorf("network checks: %w", err)
 	}
 	for n, at := range cg {
-		l, err := link.AttachCgroup(link.CgroupOptions{Path: cgroupRoot, Attach: at, Program: c.Programs[n]})
+		l, err := link.AttachCgroup(link.CgroupOptions{Path: cgroups, Attach: at, Program: c.Programs[n]})
 		if err != nil {
 			k.close()
 			return nil, nil, fmt.Errorf("attach %s: %w", n, err)
@@ -302,7 +302,7 @@ type target struct {
 
 type Enforcer struct {
 	mode     string
-	dc       *DockerClient
+	dc       containerSource
 	k        *kernel // nil when observing
 	out      *Dispatcher
 	link     *sentinelLink
@@ -313,6 +313,7 @@ type Enforcer struct {
 	selfCg   uint64
 	hostNS   uint32
 	stateDir string
+	dns      []netip.Addr // cluster DNS, always allowed (Kubernetes)
 
 	mu      sync.Mutex
 	targets map[string]*target // container id
@@ -371,6 +372,8 @@ func parentPid(pid int) int {
 	n, _ := strconv.Atoi(f[1])
 	return n
 }
+
+func (e *Enforcer) blocks() bool { return e.mode == modeContainer || e.mode == modeHost }
 
 func (e *Enforcer) managed(image string) bool {
 	return managedImage(e.prefixes, image)
@@ -432,11 +435,17 @@ func (e *Enforcer) apply(ci *containerInfo) error {
 	}
 	id := ci.ID
 	pol := policyFor(e.policies(), ci.Config.Image)
-	if !e.managed(ci.Config.Image) || pol == nil || ci.State.Pid == 0 || isEnforcer(ci) {
+	if !e.managed(ci.Config.Image) || pol == nil || isEnforcer(ci) {
+		return nil
+	}
+	if ci.State.Pid == 0 {
+		if ci.Kube != nil { // Docker knows that it ended; here the next list tells
+			return errors.New("its processes were not found in the cgroup tree of the node")
+		}
 		return nil
 	}
 	pid := strconv.Itoa(ci.State.Pid)
-	cgid, err := cgroupID(pid)
+	cgid, err := e.dc.cgroupID(ci)
 	if exited(pid) { // a one-shot container that ended while we looked at it: nothing left to protect
 		return nil
 	}
@@ -447,12 +456,14 @@ func (e *Enforcer) apply(ci *containerInfo) error {
 		return nil
 	}
 	t := &target{image: ci.Config.Image, policy: pol, cgid: cgid, pid: ci.State.Pid,
-		ref: ContainerRef{ID: shortID(ci.ID), Name: strings.TrimPrefix(ci.Name, "/"), Image: ci.Config.Image,
-			Service: ci.Config.Labels["com.docker.compose.service"], Project: ci.Config.Labels["com.docker.compose.project"]}}
+		ref: ci.ref()}
 	v := pol.OnViolation
 	t.cfg = bpfContainer{Mntns: nsInum("/proc/" + pid + "/ns/mnt"),
 		Exempt: [2]uint32{e.hostNS, nsInum(fmt.Sprintf("/proc/%d/ns/mnt", parentPid(ci.State.Pid)))},
 		Exec:   b2u(!v.Exec.blocks()), File: b2u(!v.File.blocks()), Net_: b2u(!v.Network.blocks())}
+	if e.mode == modeReport {
+		t.cfg.Exec, t.cfg.File, t.cfg.Net_ = 1, 1, 1
+	}
 	if t.cfg.Mntns == 0 {
 		if exited(pid) {
 			return nil
@@ -463,6 +474,9 @@ func (e *Enforcer) apply(ci *containerInfo) error {
 		t.cfg.Exempt[1] = t.cfg.Exempt[0]
 	}
 	t.plan = buildPlan(pol, "/proc/"+pid+"/root", e.resolve)
+	for _, a := range e.dns {
+		t.plan.allowDNS(a)
+	}
 
 	old := e.targets[id]
 	if old != nil && old.cgid != cgid { // restarted
@@ -477,7 +491,7 @@ func (e *Enforcer) apply(ci *containerInfo) error {
 	}
 	if old == nil {
 		slog.Info("policy in force", "container", t.ref.Name, "policy", pol.Source,
-			"exec", v.Exec.String(), "file", v.File.String(), "network", v.Network.String())
+			"mode", e.mode, "exec", v.Exec.String(), "file", v.File.String(), "network", v.Network.String())
 		for _, n := range t.plan.Notes {
 			slog.Warn("policy entry not enforced", "container", t.ref.Name, "entry", n)
 		}
@@ -636,12 +650,12 @@ func (e *Enforcer) setBlind(err error) {
 		return
 	}
 	e.blind = err != nil
-	ev := newEvent("agent", "agent.enforcer_error", SevHigh, "enforcer", "The enforcer cannot reach Docker: containers are not monitored"+
-		map[bool]string{true: ", and those started from now on are NOT enforced"}[e.mode != modeObserve])
+	ev := newEvent("agent", "agent.enforcer_error", SevHigh, "enforcer", "The enforcer cannot reach "+e.dc.title()+": containers are not monitored"+
+		map[bool]string{true: ", and those started from now on are NOT enforced"}[e.blocks()])
 	if err != nil {
 		ev.Details = map[string]string{"error": err.Error()}
 	} else {
-		ev = newEvent("agent", "agent.enforcer_recovered", SevInfo, "enforcer", "The enforcer reaches Docker again")
+		ev = newEvent("agent", "agent.enforcer_recovered", SevInfo, "enforcer", "The enforcer reaches "+e.dc.title()+" again")
 	}
 	e.out.Emit(ev)
 }
@@ -687,19 +701,19 @@ func (e *Enforcer) watch(ctx context.Context) {
 			select {
 			case e.watcher.events <- ev:
 			default:
-				slog.Error("too many Docker events, one was not reported", "action", ev.Action)
+				slog.Error("too many container events, one was not reported", "action", ev.Action)
 			}
 		})
 		if last != "" {
 			since = last
 		}
 		if ctx.Err() == nil {
-			slog.Warn("docker event stream ended, reconnecting", "err", err)
+			slog.Warn("event stream ended, reconnecting", "err", err)
 			e.mu.Lock()
 			known := e.blind
 			e.mu.Unlock()
 			if !known {
-				ev := newEvent("agent", "agent.docker_disconnected", SevMedium, "enforcer", "Lost the Docker event stream; reconnecting")
+				ev := newEvent("agent", "agent."+e.dc.kind()+"_disconnected", SevMedium, "enforcer", "Lost the event stream of "+e.dc.title()+"; reconnecting")
 				ev.Details = map[string]string{"error": fmt.Sprint(err)}
 				e.out.Emit(ev)
 			}
@@ -768,7 +782,7 @@ func describe(b *bpfEvent, t *target) Event {
 	verb := "Blocked"
 	switch b.Result {
 	case resAllowed:
-		verb = "Allowed (policy says log only)"
+		verb = "Allowed (log only)"
 		d["action"] = "allowed"
 	case resBlocked:
 		d["action"], d["blocked_by"] = "blocked", "policy"
@@ -919,6 +933,22 @@ func (e *Enforcer) selfTest() map[string]string {
 
 // ---- command ----
 
+func newSource(platform, mode string) (containerSource, []netip.Addr, error) {
+	switch platform {
+	case "docker":
+		dc, err := newDockerClient(envOr("DOCKER_HOST", "unix:///var/run/docker.sock"))
+		return dc, nil, err
+	case "kubernetes":
+		if mode != modeObserve && mode != modeReport {
+			return nil, nil, fmt.Errorf("-mode %s is not supported on Kubernetes yet (observe | report)", mode)
+		}
+		kc, err := newKubeClient()
+		b, _ := os.ReadFile("/etc/resolv.conf")
+		return kc, nameservers(string(b)), err
+	}
+	return nil, nil, fmt.Errorf("unknown -platform %q (docker | kubernetes)", platform)
+}
+
 func enforce(args []string) error {
 	if len(args) > 0 && args[0] == "off" {
 		for _, d := range oldPins() {
@@ -928,16 +958,17 @@ func enforce(args []string) error {
 		return nil
 	}
 	fs := flag.NewFlagSet("enforce", flag.ContinueOnError)
-	mode := fs.String("mode", modeContainer, "observe | container | host")
+	mode := fs.String("mode", modeContainer, "observe | report | container | host")
+	platform := fs.String("platform", "docker", "docker | kubernetes")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if !slices.Contains([]string{modeObserve, modeContainer, modeHost}, *mode) {
-		return fmt.Errorf("unknown -mode %q (observe | container | host)", *mode)
+	if !slices.Contains([]string{modeObserve, modeReport, modeContainer, modeHost}, *mode) {
+		return fmt.Errorf("unknown -mode %q (observe | report | container | host)", *mode)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	dc, err := newDockerClient(envOr("DOCKER_HOST", "unix:///var/run/docker.sock"))
+	dc, dns, err := newSource(*platform, *mode)
 	if err != nil {
 		return err
 	}
@@ -946,7 +977,7 @@ func enforce(args []string) error {
 	// sentinel adds the outputs; stdout here is a copy in case sentinel is down
 	out := NewDispatcher(SevInfo, []Output{&stdoutOutput{}, &relayOutput{link}})
 	defer out.Close(5 * time.Second)
-	e := &Enforcer{mode: *mode, dc: dc, out: out, link: link, prefixes: prefixes, dirty: make(chan struct{}, 1),
+	e := &Enforcer{mode: *mode, dc: dc, dns: dns, out: out, link: link, prefixes: prefixes, dirty: make(chan struct{}, 1),
 		watcher:  &Watcher{dc: dc, out: out, prefixes: prefixes, cache: map[string]*containerInfo{}, events: make(chan dockerEvent, 4096)},
 		policies: cachedPolicies(2*time.Second, policyDirEnv), stateDir: envOr("HARDBASE_STATE_DIR", "/run/hardbase"),
 		targets: map[string]*target{}, gone: map[uint64]*target{}, seen: map[string]bool{},
@@ -964,11 +995,15 @@ func enforce(args []string) error {
 		done, err := e.startEnforcing(ctx)
 		if err != nil {
 			// Keep monitoring: that needs nothing from the kernel
-			ev := newEvent("agent", "agent.enforcer_failed", SevHigh, "enforcer", "The enforcer cannot block on this host: policies are NOT enforced. Containers are still monitored")
+			what := "policies are NOT enforced"
+			if !e.blocks() {
+				what = "violations of a policy are NOT reported"
+			}
+			ev := newEvent("agent", "agent.enforcer_failed", SevHigh, "enforcer", "The kernel checks do not work on this host: "+what+". Start, stop and settings of containers are still monitored")
 			ev.Details = map[string]string{"error": err.Error()}
 			e.out.Emit(ev)
 			e.checks = map[string]string{kindExec: "not available", kindFile: "not available", kindNetwork: "not available"}
-			e.missing = []string{"policies are NOT enforced: " + err.Error()}
+			e.missing = []string{what + ": " + err.Error()}
 			e.reconcile(ctx)
 		} else {
 			defer done()
@@ -1002,7 +1037,7 @@ func enforce(args []string) error {
 			}
 		case <-ctx.Done():
 			msg := "HardBase enforcer stopped: containers are no longer monitored"
-			if e.k != nil {
+			if e.k != nil && e.blocks() {
 				msg += " and policies are no longer enforced"
 			}
 			e.out.Emit(newEvent("agent", "agent.enforcer_stop", SevMedium, "enforcer", msg))
@@ -1014,11 +1049,11 @@ func enforce(args []string) error {
 // startEnforcing loads the kernel checks, proves that they work, and applies the policies.
 func (e *Enforcer) startEnforcing(ctx context.Context) (done func(), err error) {
 	e.hostNS = nsInum("/proc/1/ns/mnt")
-	if e.selfCg, err = cgroupID("self"); err != nil {
+	if e.selfCg, err = e.dc.selfCgroup(); err != nil {
 		return nil, err
 	}
 	old := oldPins()
-	k, missing, err := loadKernel(envOr("ENFORCE_HOOKS", "auto"))
+	k, missing, err := loadKernel(envOr("ENFORCE_HOOKS", "auto"), e.dc.cgroupMount())
 	if err != nil {
 		return nil, err
 	}
@@ -1031,13 +1066,18 @@ func (e *Enforcer) startEnforcing(ctx context.Context) (done func(), err error) 
 	e.checks = e.selfTest()
 	e.refreshNames(ctx)
 	e.reconcile(ctx)
-	if err := k.pinLinks(); err != nil {
+	if !e.blocks() {
+		// Nothing to keep in force after a crash
+	} else if err := k.pinLinks(); err != nil {
 		e.missing = append(e.missing, fmt.Sprintf("checks end if the enforcer crashes (cannot pin in %s: %v)", pinRoot, err))
 	}
 	e.drainOld(old) // the new checks are active by now, so there is no gap
 	go e.read(rd)
 
 	ev := newEvent("agent", "agent.enforcer_start", SevInfo, "enforcer", "HardBase enforcer started: violations of policy.yaml are handled as on_violation says")
+	if !e.blocks() {
+		ev.Message = "HardBase enforcer started in report mode: violations of policy.yaml are reported, nothing is blocked"
+	}
 	ev.Details = map[string]string{"hooks": k.hooks, "mode": e.mode}
 	for kind, r := range e.checks {
 		ev.Details["check_"+kind] = r
@@ -1059,12 +1099,12 @@ func (e *Enforcer) serveHealth() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if e.blind {
-			http.Error(w, "cannot reach Docker", http.StatusServiceUnavailable)
+			http.Error(w, "cannot reach "+e.dc.title(), http.StatusServiceUnavailable)
 			return
 		}
 		io.WriteString(w, "ok\n")
 	})
-	if err := http.ListenAndServe("127.0.0.1"+envOr("SENTINEL_LISTEN", ":2801"), mux); err != nil {
+	if err := http.ListenAndServe(strings.TrimPrefix(selfURL(), "http://"), mux); err != nil {
 		slog.Error("health check", "err", err)
 	}
 }

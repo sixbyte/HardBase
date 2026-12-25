@@ -1,0 +1,16 @@
+# Monitoring: enforcer and sentinel on every node. Do not apply this directory: the image has no tag
+# here. Use an overlay (k8s/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hardbase-system
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - network-policy.yaml
+  - daemonset.yaml
+configMapGenerator:
+  - name: policies
+    files: [policies.json]   # generated: make k8s-policy
+  - name: sentinel-config    # where the logs go; set it in your overlay
+    literals:
+      - MIN_SEVERITY=info

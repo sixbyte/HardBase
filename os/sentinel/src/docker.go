@@ -9,9 +9,39 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
+
+// containerSource is where the enforcer learns which containers run: Docker, or Kubernetes (kube.go).
+type containerSource interface {
+	kind() string  // the source named in events
+	title() string // for messages
+	listRunning(ctx context.Context) ([]string, error)
+	inspect(ctx context.Context, id string) (*containerInfo, error)
+	events(ctx context.Context, since string, handle func(dockerEvent)) (last string, err error)
+	networks(ctx context.Context) ([]networkInfo, error)
+	cgroupID(ci *containerInfo) (uint64, error)
+	selfCgroup() (uint64, error)
+	cgroupMount() string // where the cgroup tree of the host is visible
+}
+
+func (c *DockerClient) kind() string  { return "docker" }
+func (c *DockerClient) title() string { return "Docker" }
+
+func (c *DockerClient) cgroupMount() string { return cgroupRoot }
+
+func (c *DockerClient) selfCgroup() (uint64, error) { return cgroupID("self") }
+
+func (c *DockerClient) cgroupID(ci *containerInfo) (uint64, error) {
+	return cgroupID(strconv.Itoa(ci.State.Pid))
+}
+
+func (c *DockerClient) networks(ctx context.Context) (l []networkInfo, err error) {
+	return l, c.get(ctx, "/networks", &l)
+}
 
 // DockerClient is a read-only Docker Engine API client.
 // Only the enforcer has one. It has no method that changes anything, and reads only the fields of
@@ -88,19 +118,32 @@ type containerInfo struct {
 			HostPort string `json:"HostPort"`
 		} `json:"PortBindings"`
 	} `json:"HostConfig"`
-	Mounts []struct {
-		Type        string `json:"Type"`
-		Name        string `json:"Name"`
-		Source      string `json:"Source"`
-		Destination string `json:"Destination"`
-		RW          bool   `json:"RW"`
-	} `json:"Mounts"`
+	Mounts          []containerMount `json:"Mounts"`
 	NetworkSettings struct {
 		Networks map[string]struct {
 			NetworkID string `json:"NetworkID"`
 			IPAddress string `json:"IPAddress"`
 		} `json:"Networks"`
 	} `json:"NetworkSettings"`
+	Kube *podRef `json:"Kube,omitempty"` // set on Kubernetes only
+}
+
+type containerMount struct {
+	Type        string `json:"Type"`
+	Name        string `json:"Name"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	RW          bool   `json:"RW"`
+}
+
+// ref names the container in events.
+func (ci *containerInfo) ref() ContainerRef {
+	r := ContainerRef{ID: shortID(ci.ID), Name: strings.TrimPrefix(ci.Name, "/"), Image: ci.Config.Image,
+		Service: ci.Config.Labels["com.docker.compose.service"], Project: ci.Config.Labels["com.docker.compose.project"]}
+	if k := ci.Kube; k != nil {
+		r.Service, r.Namespace, r.Pod = k.App, k.Namespace, k.Pod
+	}
+	return r
 }
 
 func (c *DockerClient) inspect(ctx context.Context, id string) (*containerInfo, error) {
@@ -139,7 +182,7 @@ func (c *DockerClient) listRunning(ctx context.Context) ([]string, error) {
 
 // Watcher turns Docker events into start/stop logs and detections. It runs inside the enforcer.
 type Watcher struct {
-	dc       *DockerClient
+	dc       containerSource
 	out      *Dispatcher
 	prefixes []string // image name prefixes treated as HardBase-managed
 	mu       sync.Mutex
@@ -171,7 +214,8 @@ func (w *Watcher) info(ctx context.Context, id string) *containerInfo {
 func refFrom(ev dockerEvent) *ContainerRef {
 	a := ev.Actor.Attributes
 	return &ContainerRef{ID: shortID(ev.Actor.ID), Name: a["name"], Image: a["image"],
-		Service: a["com.docker.compose.service"], Project: a["com.docker.compose.project"]}
+		Service: a["com.docker.compose.service"] + a["app"], Project: a["com.docker.compose.project"],
+		Namespace: a["namespace"], Pod: a["pod"]}
 }
 
 func shortID(id string) string {
@@ -234,9 +278,15 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 
 	switch action {
 	case "start":
-		ev := newEvent("container_lifecycle", "container.start", SevInfo, "docker", "Container started: "+ref.Name)
+		ev := newEvent("container_lifecycle", "container.start", SevInfo, w.dc.kind(), "Container started: "+ref.Name)
 		ev.Container = ref
 		w.out.Emit(ev)
+		if attr["ephemeral"] == "true" {
+			ev := newEvent("detection", "detection.debug_container", SevHigh, w.dc.kind(), "Debug container added to a running pod: "+ref.Name)
+			ev.Rule = "debug-container"
+			ev.Container = ref
+			w.out.Emit(ev)
+		}
 		if ci, err := w.dc.inspect(ctx, de.Actor.ID); err == nil {
 			w.mu.Lock()
 			w.cache[de.Actor.ID] = ci
@@ -244,7 +294,7 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 			w.checkHardening(ci)
 		}
 	case "stop":
-		ev := newEvent("container_lifecycle", "container.stop", SevInfo, "docker", "Container stopped: "+ref.Name)
+		ev := newEvent("container_lifecycle", "container.stop", SevInfo, w.dc.kind(), "Container stopped: "+ref.Name)
 		ev.Container = ref
 		w.out.Emit(ev)
 	case "die":
@@ -255,21 +305,21 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 			sev = SevMedium
 			msg = "Container exited abnormally: " + ref.Name + " (exit " + code + ")"
 		}
-		ev := newEvent("container_lifecycle", "container.die", sev, "docker", msg)
+		ev := newEvent("container_lifecycle", "container.die", sev, w.dc.kind(), msg)
 		ev.Container = ref
 		ev.Details = map[string]string{"exit_code": code}
 		w.out.Emit(ev)
 	case "restart":
-		ev := newEvent("container_lifecycle", "container.restart", SevLow, "docker", "Container restarted: "+ref.Name)
+		ev := newEvent("container_lifecycle", "container.restart", SevLow, w.dc.kind(), "Container restarted: "+ref.Name)
 		ev.Container = ref
 		w.out.Emit(ev)
 	case "oom":
-		ev := newEvent("container_lifecycle", "container.oom", SevMedium, "docker", "Process killed by the memory limit (OOM): "+ref.Name)
+		ev := newEvent("container_lifecycle", "container.oom", SevMedium, w.dc.kind(), "Process killed by the memory limit (OOM): "+ref.Name)
 		ev.Container = ref
 		w.out.Emit(ev)
 	case "health_status":
 		if strings.Contains(attr["health_status"], "unhealthy") || strings.Contains(de.Action, "unhealthy") {
-			ev := newEvent("container_lifecycle", "container.unhealthy", SevMedium, "docker", "Health check failing: "+ref.Name)
+			ev := newEvent("container_lifecycle", "container.unhealthy", SevMedium, w.dc.kind(), "Health check failing: "+ref.Name)
 			ev.Container = ref
 			w.out.Emit(ev)
 		}
@@ -284,7 +334,7 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 		}
 		if ci != nil && isStatusView(ci, cmd) {
 			// `docker compose exec sentinel /app/sentinel status` is read-only; keep an audit record
-			ev := newEvent("audit", "audit.status_viewed", SevInfo, "docker", "Security status viewed via "+ref.Name)
+			ev := newEvent("audit", "audit.status_viewed", SevInfo, w.dc.kind(), "Security status viewed via "+ref.Name)
 			ev.Container = ref
 			ev.Process = &ProcessRef{Cmdline: cmd}
 			w.out.Emit(ev)
@@ -297,7 +347,7 @@ func (w *Watcher) handle(ctx context.Context, de dockerEvent) {
 			sev = SevHigh
 			msg = "Unexpected exec into a HardBase container: " + ref.Name
 		}
-		ev := newEvent("detection", "detection.container_exec", sev, "docker", msg)
+		ev := newEvent("detection", "detection.container_exec", sev, w.dc.kind(), msg)
 		ev.Rule = "exec-into-container"
 		ev.Container = ref
 		ev.Process = &ProcessRef{Cmdline: cmd}
@@ -365,25 +415,34 @@ func (w *Watcher) checkHardening(ci *containerInfo) {
 		v = append(v, "no_new_privileges_missing")
 	}
 	for k, m := range map[string]string{"network": hc.NetworkMode, "pid": hc.PidMode, "ipc": hc.IpcMode} {
-		if m == "host" && !(enforcer && k == "pid") {
+		if m == "host" && !(k == "pid" && (enforcer || besideEnforcer(ci))) {
 			v = append(v, "host_"+k)
 		}
 	}
 	for _, m := range ci.Mounts {
-		if strings.HasSuffix(m.Source, "docker.sock") && !enforcer {
+		if runtimeSocket(m.Source) && !enforcer {
 			v = append(v, "docker_socket_mounted")
 		}
 	}
 	if len(v) == 0 {
 		return
 	}
-	ev := newEvent("detection", "detection.hardening_violation", SevHigh, "docker",
+	ev := newEvent("detection", "detection.hardening_violation", SevHigh, w.dc.kind(),
 		"Container started with settings that break the hardening policy: "+strings.TrimPrefix(ci.Name, "/"))
 	ev.Rule = "runtime-hardening"
-	ev.Container = &ContainerRef{ID: shortID(ci.ID), Name: strings.TrimPrefix(ci.Name, "/"), Image: ci.Config.Image,
-		Service: ci.Config.Labels["com.docker.compose.service"], Project: ci.Config.Labels["com.docker.compose.project"]}
+	ref := ci.ref()
+	ev.Container = &ref
 	ev.Details = map[string]string{"violations": strings.Join(v, ",")}
 	w.out.Emit(ev)
+}
+
+// runtimeSocket reports whether a mounted path gives control over the container runtime.
+func runtimeSocket(p string) bool {
+	switch filepath.Base(p) {
+	case "docker.sock", "containerd.sock", "crio.sock":
+		return true
+	}
+	return false
 }
 
 // isEnforcer recognises the `sentinel enforce` container. Its other settings are still checked.
@@ -391,6 +450,9 @@ func isEnforcer(ci *containerInfo) bool {
 	return len(ci.Config.Entrypoint) == 1 && ci.Config.Entrypoint[0] == "/app/sentinel" &&
 		len(ci.Config.Cmd) > 0 && ci.Config.Cmd[0] == "enforce"
 }
+
+// besideEnforcer recognises sentinel in the enforcer's pod: a pod shares one setting for the host's process list.
+func besideEnforcer(ci *containerInfo) bool { return ci.Kube != nil && ci.Kube.WithEnforcer }
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {

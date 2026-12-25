@@ -75,8 +75,12 @@ policy-check:     ## Validate every policy.yaml and sample policy (needs the sen
 	docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) \
 	  policy check /src/services /src/os/sentinel $(addprefix /src/,$(wildcard policies/examples/*.yaml))
 
-K8S_POLICY = docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) policy k8s -root /src -manifests /src/k8s/base /src/services
-k8s-policy:       ## Regenerate the NetworkPolicies in k8s/base after editing a policy.yaml or a workload
-	$(K8S_POLICY) > k8s/base/.network-policies.tmp && mv k8s/base/.network-policies.tmp k8s/base/network-policies.yaml || { rm -f k8s/base/.network-policies.tmp; exit 1; }
-k8s-check:        ## Fail if the NetworkPolicies do not match, or a workload leaves its policy.yaml
-	$(K8S_POLICY) | diff -u k8s/base/network-policies.yaml - && echo "k8s/base matches services/*/policy.yaml"
+K8S_SENTINEL = docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) policy
+K8S_POLICY   = $(K8S_SENTINEL) k8s -root /src -manifests /src/k8s/base /src/services
+K8S_BUNDLE   = $(K8S_SENTINEL) bundle -root /src /src/services /src/os/sentinel
+k8s-policy:       ## Regenerate the NetworkPolicies and the policies for monitoring in k8s/ after editing a policy.yaml or a workload
+	np=$$($(K8S_POLICY)) && bundle=$$($(K8S_BUNDLE)) && \
+	  printf '%s\n' "$$np" > k8s/base/network-policies.yaml && printf '%s\n' "$$bundle" > k8s/monitoring/policies.json
+k8s-check:        ## Fail if the generated files in k8s/ do not match, or a workload leaves its policy.yaml
+	$(K8S_POLICY) | diff -u k8s/base/network-policies.yaml -
+	$(K8S_BUNDLE) | diff -u k8s/monitoring/policies.json - && echo "k8s/ matches services/*/policy.yaml"
