@@ -88,7 +88,8 @@ What to know before you use it:
 
 - **The kernel checks need** cgroup v2 and a kernel 5.15+ with BTF. Without them the log says `agent.enforcer_failed` or `agent.enforcer_degraded`, and
   the rest of the table still works.
-- **A policy is normally in force before the container's first program starts**, because the enforcer sees the runtime prepare the container. Nothing holds
+- **A policy is normally in force before the container's first program starts**, because the enforcer sees the runtime prepare the container and
+  reads `/etc/hardbase/policy.yaml` in its image (for an image without that file, the policy takes effect about a second late). Nothing holds
   the container back, though: on an overloaded node the first moments may go unchecked. If the enforcer cannot watch the cgroups of the pods, its log says so and
   policies take effect about a second late.
 - **`connect` covers private addresses** (RFC 1918 and IPv6 ULA). Clusters that give pods or services other addresses, such as 100.64.0.0/10, see that traffic reported,

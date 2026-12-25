@@ -33,7 +33,7 @@ kind create cluster --name $cluster --wait "$([ -n "${CNI_MANIFEST:-}" ] && echo
 tools=postgres:17-trixie   # initdb, and the test pods: it has bash and psql
 docker image inspect $tools >/dev/null 2>&1 || docker pull -q $tools
 images=$tools; for i in sentinel nginx sample-web postgres redis probe-block probe-quiet; do images+=" hardbase/$i:dev"; done
-for p in block quiet; do docker build -q -t hardbase/probe-$p:dev --build-context base=docker-image://hardbase/base-static:dev tests/enforce >/dev/null; done
+for p in block quiet; do docker build -q -t hardbase/probe-$p:dev --build-arg POLICY=$p --build-context base=docker-image://hardbase/base-static:dev tests/enforce >/dev/null; done
 if [ -n "${CNI_MANIFEST:-}" ]; then
   for i in $(sed -n 's/^ *image: *//p' "$CNI_MANIFEST" | tr -d \"\' | sort -u); do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i"; images+=" $i"; done
 fi

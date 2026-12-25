@@ -11,5 +11,8 @@ RUN go build -trimpath -o /rootfs/app/probe . && cp /rootfs/app/probe /rootfs/ap
 
 FROM base
 COPY --from=build /rootfs/ /
+# As in every HardBase image; on Kubernetes the enforcer recognises a new container by it
+ARG POLICY=block
+COPY policies/${POLICY}/policy.yaml /etc/hardbase/policy.yaml
 USER 65532:65532
 ENTRYPOINT ["/app/probe"]
