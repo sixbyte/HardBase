@@ -259,7 +259,7 @@ kubectl -n hardbase-system rollout status daemonset/hardbase-monitor</pre></div>
   /app/sentinel test-event
 kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
   /app/sentinel status</pre></div>
-<p>Falcoは不要です。<code>kubectl exec</code>は通知されないため、APIサーバの監査ログで記録してください。<code>kubectl debug</code>と、ポリシーにないプログラムの実行は通知されます。</p>
+<p>Falcoは不要です。<code>kubectl exec</code>は通知されないため、APIサーバの監査ログで記録してください。<code>kubectl debug</code>と、ポリシーにないプログラムの実行は通知されます。Podの中を調べる手順は、<a href="#inspect">コンテナの中を調べる</a>にあります。</p>
 <h3>遮断を有効にする</h3>
 <p>最初は通知だけを行います。サービスに普段どおりの処理をさせ、正当な動作をポリシーに追加します。該当する通知が出なくなったら、同じ<code>kustomization.yaml</code>に次の1行を加え、overlayをもう一度適用します。</p>
 <div class="code"><pre>components: [../../components/blocking]</pre></div>
@@ -293,12 +293,50 @@ kubectl -n hardbase-system exec daemonset/hardbase-monitor -c sentinel -- \
 <tr><td><code>HARDEN-CHECK FAIL: unexpected executables: /x</code></td><td><code>/x</code>をイメージから除きます。サービスに必要なら<code>executables</code>に追加します。</td></tr>
 <tr><td><code>HARDEN-CHECK FAIL: forbidden binary</code></td><td>シェルなどの道具が、ディレクトリごとのコピーで紛れ込んでいます。必要なファイルだけをコピーします。</td></tr>
 <tr><td><code>exec /app/x: no such file or directory</code></td><td>プログラムに共有ライブラリが必要です。<code>base-glibc</code>を使います。</td></tr>
+<tr><td><code>exec: "sh": executable file not found in $PATH</code></td><td>イメージにシェルがありません。<a href="#inspect">コンテナの中を調べる</a>を参照してください。</td></tr>
 <tr><td><code>Read-only file system</code></td><td>そのパスを<code>tmpfs</code>またはボリュームにし、<code>writable</code>にも追加します。</td></tr>
 <tr><td>遮断を有効にしたあとの<code>Operation not permitted</code></td><td><code>detection.policy_violation</code>のイベントを探します。正当な動作ならポリシーに追加し、<code>make policy</code>を実行します。</td></tr>
 <tr><td><code>policy</code>サービスが1で終了する</td><td><code>policy.yaml</code>に誤りがあります。<code>docker compose logs policy</code>にファイル名と項目が表示されます。</td></tr>
 <tr><td><code>agent.enforcer_silent</code></td><td><code>docker compose logs enforcer</code>を確認します。<code>ENFORCE=host</code>の場合は<code>systemctl status hardbase-enforcer</code>を使います。</td></tr>
 <tr><td>Falcoの<code>unable to configure the libpman state</code></td><td>この環境ではeBPFを使えません。通常のLinuxサーバで実行してください。</td></tr>
 </tbody></table>
+<h3 id="inspect">コンテナの中を調べる</h3>
+<p>イメージにはシェルも<code>ls</code>も<code>curl</code>もありません。そのため、<code>docker exec</code>や<code>kubectl exec</code>でシェルを開くことはできず、<code>kubectl cp</code>も使えません。まず、コンテナ内の道具が要らない方法で確認します。</p>
+<table><thead><tr><th>見たいもの</th><th>Docker</th><th>Kubernetes</th></tr></thead><tbody>
+<tr><td>サービスのログ</td><td><code>docker compose logs nginx</code></td><td><code>kubectl -n hardbase logs &lt;pod&gt;</code>（異常終了したあとは<code>--previous</code>を付ける）</td></tr>
+<tr><td>設定とポリシー</td><td><code>make status</code></td><td><a href="#kubernetes">ノードの状態表示</a></td></tr>
+<tr><td>停止した理由</td><td><code>docker compose ps -a</code></td><td><code>kubectl -n hardbase describe pod &lt;pod&gt;</code></td></tr>
+<tr><td>イメージ内のファイル</td><td><code>docker compose cp nginx:/etc/nginx/nginx.conf .</code></td><td>調査用コンテナを使う</td></tr>
+</tbody></table>
+<p>ログのコマンドで見えるのは、サービスが標準出力と標準エラー出力に書いた内容です。自作のアプリがファイルにだけログを書く場合は、先に出力先を変更してください。</p>
+<p>それ以外のことは、道具の入った調査用コンテナを、動作中のコンテナの横に起動して調べます。サービスは動いたままで、イメージも変わりません。</p>
+<h3>Dockerで調査用コンテナを使う</h3>
+<div class="code"><pre>C=$(docker compose ps -q nginx)
+docker run --rm -it --user "$(docker inspect -f '{{.Config.User}}' "$C")" \
+  --network "container:$C" --pid "container:$C" busybox</pre></div>
+<h3>Kubernetesで調査用コンテナを使う</h3>
+<div class="code"><pre>cat &gt; debug.yaml &lt;&lt;'EOF'
+securityContext:
+  runAsUser: 65532      # nginxとweb。PostgreSQLとRedisは999
+  runAsGroup: 65532
+  readOnlyRootFilesystem: true
+EOF
+kubectl -n hardbase get pods
+kubectl -n hardbase debug -it &lt;pod&gt; --image=busybox --target=nginx \
+  --profile=restricted --custom=debug.yaml -- sh</pre></div>
+<p><code>--target</code>には、Pod内のコンテナ名（<code>nginx</code>、<code>web</code>、<code>postgres</code>、<code>redis</code>）を指定します。このnamespaceで起動できるのは、root以外で動き、ルートファイルシステムが読み取り専用のコンテナだけです。そのため、<code>debug.yaml</code>がないと調査用コンテナは拒否されます。</p>
+<h3>調査用コンテナでできること</h3>
+<div class="code"><pre>ps                         # サービスのプロセス
+netstat -tln               # 待ち受けているポート
+nc -zv -w 2 web 8080       # 別のサービスに接続できるか
+ls /proc/1/root/etc/nginx  # サービスのファイルは/proc/1/rootの下</pre></div>
+<ul>
+<li>ユーザーとグループは、両方ともサービスに合わせます。rootを含む別のユーザーでは、プロセスとネットワークは見えますが、ファイルは見えません。自作のサービスでは、Dockerfileの<code>USER</code>に書いた番号を使います。</li>
+<li>調査用コンテナはサービスと同じネットワークを使うため、DockerのネットワークやNetworkPolicyの制限も同じように受けます。ただし、サービスの<code>policy.yaml</code>は適用されません。ここで成功した接続が、サービスからは遮断されることもあります。</li>
+<li><code>/tmp</code>やデータ用ボリュームなど、サービスが書き込めるパスのファイルは、調査用コンテナからも変更できます。</li>
+<li>Kubernetesでは、重大度<code>high</code>の<code>detection.debug_container</code>として通知されます。Dockerでは、通常の<code>container.start</code>として記録されるだけです。</li>
+<li>終了するには<code>exit</code>と入力します。Dockerでは、コンテナも削除されます。Kubernetesでは、Podを削除するまで、調査用コンテナの記録と入力内容のログが残ります。</li>
+</ul>
 </section>
 
 <section id="limits">

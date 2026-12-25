@@ -96,6 +96,8 @@ What to know before you use it:
   and blocked with blocking on, unless it is listed under `egress`.
 - **`kubectl exec` is not reported**, also when it fails because the image has no shell. Record it with the API server's audit log. A program outside
   the policy that it does start is reported.
+- **`kubectl debug` needs a `--custom` file** that sets a read-only root filesystem and the user of the service; without it the API server refuses the debug container.
+  The [manual](https://sixbyte.github.io/HardBase/manual.html#inspect) has the commands.
 - **The enforcer is powerful.** It runs as root with `BPF`, `PERFMON`, `NET_ADMIN` and `SYS_PTRACE` and sees all processes of the node, but it is not privileged,
   cannot reach the container runtime, and may only list and watch pods. RBAC cannot limit that to one node, and pod objects include plain environment
   variables: the enforcer ignores them, but keep secrets in Secrets.

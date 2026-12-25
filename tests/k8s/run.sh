@@ -191,6 +191,16 @@ hasnot "nothing is wrong with the monitoring" "$(grep -v agent.enforcer_failed <
 status=$(monitor exec -c sentinel -- /app/sentinel status $(kubectl -n hardbase get pods -o name | grep -v /as- | cut -d/ -f2))
 if grep -q '^Summary: 6 containers, 0 hardening warnings$' <<<"$status"; then ok "status shows the services without a warning"; else
   bad "status: $(grep -E 'WARN|^Summary|^===' <<<"$status")"; fi
+printf 'securityContext: { runAsUser: 65532, runAsGroup: 65532, readOnlyRootFilesystem: true }\n' > "$tmp/debug.yaml"
+debug() { # $1=name of the debug container; as in the manual (#inspect): it sees the files and the network of nginx
+  local p; p=$(kubectl -n hardbase get pods -l app.kubernetes.io/name=nginx --sort-by=.metadata.creationTimestamp -o name | grep -v /as- | tail -1)
+  kubectl -n hardbase debug "$p" -c "$1" --image=$tools --target=nginx --profile=restricted --custom="$tmp/debug.yaml" -- \
+    bash -c 'cat /proc/1/root/etc/nginx/nginx.conf; exec 3<>/dev/tcp/127.0.0.1/8080 && echo connected' >/dev/null 2>&1 || true
+  kubectl -n hardbase wait --for=jsonpath='{.status.ephemeralContainerStatuses[0].state.terminated.exitCode}'=0 "$p" --timeout=30s >/dev/null || true
+  kubectl -n hardbase logs "$p" -c "$1" 2>&1
+}
+debugged=$(cat k8s/base/nginx.conf; echo connected)
+answer "a debug container can examine nginx" "$debugged" "$(debug dbg)"
 as=system:serviceaccount:hardbase-system:hardbase-monitor
 answer "the enforcer may not read secrets" no "$(kubectl auth can-i get secrets -A --as=$as 2>/dev/null || true)"
 answer "the enforcer may not change pods" no "$(kubectl auth can-i delete pods -A --as=$as 2>/dev/null || true)"
@@ -243,6 +253,7 @@ else
   for w in statefulset/db statefulset/redis deployment/nginx deployment/web; do kubectl -n hardbase rollout status $w --timeout=60s >/dev/null || bad "$w does not start under blocking"; done
   works "a program that misbehaves at once is blocked" block-now "$inside $blocked"
   answer "nginx and web still work" "hello from HardBase" "$(get /app/)"
+  answer "a debug container can still examine nginx" "$debugged" "$(debug dbg-blocking)"
   answer "PostgreSQL still works" "1" "$(sql 'select n from t')"
   answer "Redis still works" "+OK" "$(secret redis-secrets redis-auth.conf | redis 'SET k v')"
   sleep 3

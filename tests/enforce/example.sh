@@ -19,6 +19,12 @@ for path in / /app/ /nginx-health; do
   curl -fsS --retry 10 --retry-all-errors --retry-delay 1 "http://127.0.0.1:8080$path" >/dev/null
   echo "  OK    $path"
 done
+# The debug container of the manual (#inspect): sees the files and the network of the service, also with blocking on
+c=$($C ps -q nginx)
+seen=$(docker run --rm --user "$(docker inspect -f '{{.Config.User}}' "$c")" --network "container:$c" --pid "container:$c" \
+  --entrypoint bash postgres:17-trixie -c 'cat /proc/1/root/etc/nginx/nginx.conf; exec 3<>/dev/tcp/127.0.0.1/8080 && echo connected')
+[ "$seen" = "$(cat ../../services/nginx/nginx.conf; echo connected)" ] || { echo "Example under enforcement: FAILED (debug container: $(tail -3 <<<"$seen"))"; exit 1; }
+echo "  OK    debug container"
 sleep "${SETTLE:-35}"   # at least one round of health checks
 
 logs=$($C logs --no-log-prefix sentinel)
