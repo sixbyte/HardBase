@@ -11,6 +11,7 @@ A template for building minimal, hardened container images and running them with
 - `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
 - `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
 - `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
+- `k8s/` runs the services on Kubernetes (Kustomize); no monitoring or blocking there yet.
 - `policies/` holds the policy format, samples and Falco rules.
 
 Users only run `docker compose up -d`. Keep it that way: every setup step must work from compose.
@@ -62,7 +63,8 @@ Do these steps in order. Do not skip the checks.
    - Docker DNS (127.0.0.11) and replies on `listen` ports are always allowed; do not add them.
 5. **compose.yaml**: copy the `nginx` block, change names, set `base: service:base-static|base-glibc`, declare every writable path as `tmpfs` or a volume, put data stores on the `internal: true` network. Add a commented-out block to the top `compose.yaml` and a live one to `examples/full-stack/compose.yaml`.
 6. **CI**: add `{ image, base, dir }` to the `publish-services` matrix in `.github/workflows/images.yml` and the image to the matrix in `.github/workflows/scan.yml`.
-7. **Verify** (next section).
+7. **Kubernetes** (if the service should run there): follow "Add a service" in [k8s/README.md](k8s/README.md).
+8. **Verify** (next section).
 
 ## Done means all of these pass
 
@@ -77,6 +79,8 @@ make test-logging              # 12 OK lines, "Log output test: all passed"
 make test-unit                 # sentinel unit tests
 make test-enforce              # "Enforcement test: all passed" and "Example under enforcement: all passed" (needs a kernel that lets eBPF programs load)
 make test-enforce-host         # the same with the enforcer as a systemd service (needs sudo; installs and removes it)
+make k8s-check                 # k8s/base matches every policy.yaml; if not: make k8s-policy
+make example-build test-k8s    # "Kubernetes test: all passed" (needs kind and kubectl; creates and deletes its own cluster)
 make scan                      # no fixable HIGH/CRITICAL (needs network)
 ```
 
@@ -88,7 +92,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 - Never weaken a check to make a build pass: no editing `harden-check.sh` lists, no `privileged`, no `cap_add` without `hardbase.allow-caps`, no `read_only: false`, no `user: root`.
 - Keep `policy.yaml` and the Dockerfile in sync. A new executable needs both.
 - Do not `docker exec` into HardBase containers to inspect them: it raises a high-severity detection. Use `make status` (logged as info) or `docker compose logs`.
-- After editing any `policy.yaml` on a running system: `make policy`.
+- After editing any `policy.yaml` on a running system: `make policy`. If the service is in `k8s/base`, also `make k8s-policy` and commit the result.
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - After editing `os/sentinel/bpf/enforce.bpf.c`: `make bpf` and commit `src/enforce.o`; CI compares the two (`make bpf-check`).
 - Images: use the tag that keeps getting fixes without breaking data: a release channel for stateless software (`nginx:stable-trixie`), the major version for data stores (`postgres:17-trixie`, `redis:8-trixie`). Never `latest`. Pin Actions by version. Renovate proposes major updates.
@@ -125,6 +129,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `status.go` |
 | Blocking: kernel checks, loader, `on_violation` | `os/sentinel/bpf/enforce.bpf.c`, `os/sentinel/src/enforce.go`, `violation.go`; test in `tests/enforce/` |
+| Kubernetes manifests, limits, NetworkPolicy generator | `k8s/README.md`, `os/sentinel/src/k8s.go`; test in `tests/k8s/` |
 | How the enforcer runs (`ENFORCE`), host installer, reports to sentinel | `os/sentinel/enforcer/`, `os/sentinel/src/report.go` |
 | Build-time check | `os/tools/harden-check.sh` |
 | Vulnerability scan and its coverage check | `os/tools/scan-image.sh` |

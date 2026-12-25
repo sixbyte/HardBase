@@ -2,7 +2,7 @@ name: images
 
 on:
   pull_request:
-    paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "tests/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
+    paths: ["os/**", "services/**", "examples/**", "templates/**", "policies/**", "tests/**", "k8s/**", "compose.yaml", "Makefile", ".hadolint.yaml", ".github/workflows/images.yml"]
   push:
     branches: [main]
     tags: ["[0-9]+.[0-9]+.[0-9]+"]   # a version tag such as 1.0.1 publishes that version and its GitHub Release
@@ -37,6 +37,7 @@ jobs:
       - run: make bpf-check
       - run: make build
       - run: make policy-check
+      - run: make k8s-check
       - run: cd examples/full-stack && docker compose build
       - run: make scan
       - run: make smoke
@@ -49,6 +50,31 @@ jobs:
       - run: make test-enforce-host
       - if: always()
         run: (cd examples/full-stack && docker compose --profile test logs --no-color | tail -200); make example-clean
+
+  # PR: deploy k8s/ to a test cluster, on the newest version kind offers and the oldest one still supported.
+  verify-k8s:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env: { REGISTRY: hardbase, TAG: dev }   # the names in k8s/overlays/local
+    strategy:
+      fail-fast: false
+      matrix:
+        node:
+          - v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          - v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install kind
+        env:
+          VERSION: v0.33.0
+          SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+        run: |
+          curl -fsSLo /tmp/kind "https://github.com/kubernetes-sigs/kind/releases/download/$VERSION/kind-linux-amd64"
+          echo "$SHA256  /tmp/kind" | sha256sum -c
+          sudo install /tmp/kind /usr/local/bin/kind
+      - run: make build example-build
+      - run: make test-k8s
+        env: { KIND_IMAGE: "kindest/node:${{ matrix.node }}" }
 
   # main and version tags: multi-arch build, push and sign, OS images first, then services (buildx attaches SBOM and provenance).
   publish-base:

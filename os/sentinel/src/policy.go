@@ -402,11 +402,12 @@ const falcoRulesFile = "hardbase_policy_rules.yaml"
 
 func policyCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: sentinel policy check|compile [-o dir] [-root prefix] <policy.yaml or dir>...")
+		return fmt.Errorf("usage: sentinel policy check|compile|k8s [-o dir] [-root prefix] [-manifests dir] <policy.yaml or dir>...")
 	}
 	fsAll := flag.NewFlagSet("policy "+args[0], flag.ContinueOnError)
 	outDir := fsAll.String("o", "", "output directory (compile)")
 	root := fsAll.String("root", "", "path prefix to strip from source names, e.g. /src")
+	manifests := fsAll.String("manifests", "", "directory with the Kubernetes workloads (k8s)")
 	if err := fsAll.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -448,8 +449,18 @@ func policyCmd(args []string) error {
 		}
 		fmt.Printf("wrote %s and %s to %s\n", falcoRulesFile, policyBundle, *outDir)
 		return nil
+	case "k8s":
+		if *manifests == "" {
+			return fmt.Errorf("policy k8s: -manifests is required")
+		}
+		y, err := generateK8s(*manifests, ps)
+		if err != nil {
+			return err
+		}
+		fmt.Print(y)
+		return nil
 	}
-	return fmt.Errorf("unknown policy command %q (check | compile)", args[0])
+	return fmt.Errorf("unknown policy command %q (check | compile | k8s)", args[0])
 }
 
 func parseCIDR(s string) (*net.IPNet, error) {

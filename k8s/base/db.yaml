@@ -1,0 +1,100 @@
+# db: PostgreSQL 17 (distroless). Needs the Secret `db-secrets` (k8s/create-secrets.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  selector: { app.kubernetes.io/name: db }
+  ports:
+    - { name: postgres, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+spec:
+  serviceName: db
+  replicas: 1   # this set has no replication: do not raise
+  selector:
+    matchLabels: { app.kubernetes.io/name: db }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: db }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        # The default (Always) would make the data directory group-writable at every start,
+        # and PostgreSQL refuses to start with that.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # The minimal image has no shell, so initdb runs in the official image. Does nothing on later starts.
+        - name: db-init
+          image: postgres:17-trixie
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          env:
+            # Not under /var/lib/postgresql: the official image declares a VOLUME there, which the
+            # container runtime would cover with an empty directory
+            - { name: PGDATA, value: /volume/data }
+          command: ["bash", "-ec"]
+          args:
+            - |
+              if [ -s "$PGDATA/PG_VERSION" ]; then echo "already initialized"; exit 0; fi
+              # Finished under another name first, so that an interrupted run is repeated
+              rm -rf "$PGDATA.new"
+              initdb -D "$PGDATA.new" -U postgres --pwfile=/secrets/pg_password \
+                     --auth-local=scram-sha-256 --auth-host=scram-sha-256 \
+                     --locale=C.UTF-8 --encoding=UTF8 --data-checksums
+              echo "host all all all scram-sha-256" >> "$PGDATA.new/pg_hba.conf"
+              mv "$PGDATA.new" "$PGDATA"
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /volume }
+            - { name: secrets, mountPath: /secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+      containers:
+        - name: postgres
+          image: hardbase/postgres
+          ports: [{ containerPort: 5432 }]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -q] }
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 5432 }
+            periodSeconds: 30
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          volumeMounts:
+            # One level above the data directory: the root of a volume may hold lost+found
+            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        - name: secrets
+          secret: { secretName: db-secrets, defaultMode: 0440 }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }

@@ -1,0 +1,9 @@
+# Images built on this machine (`make build example-build`), loaded into a local cluster such as kind.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base]
+images:
+  - { name: hardbase/nginx, newTag: dev }
+  - { name: hardbase/sample-web, newTag: dev }
+  - { name: hardbase/postgres, newTag: dev }
+  - { name: hardbase/redis, newTag: dev }

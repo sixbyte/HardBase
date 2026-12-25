@@ -1,0 +1,10 @@
+# Kubernetes refuses every pod here that breaks the "restricted" Pod Security Standard:
+# root, added capabilities, privilege escalation, host access, no seccomp profile.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hardbase
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    io.hardbase/hardened: "true"   # selects admission.yaml

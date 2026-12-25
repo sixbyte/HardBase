@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-up example-down example-clean smoke test-logging test-enforce test-enforce-host test-unit bpf bpf-check enforcer-install enforcer-uninstall status example-status policy policy-check
+.PHONY: build up down lint scan example-build example-up example-down example-clean smoke test-logging test-enforce test-enforce-host test-unit test-k8s k8s-policy k8s-check bpf bpf-check enforcer-install enforcer-uninstall status example-status policy policy-check
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -15,6 +15,8 @@ up:               ## Build and start the OS layer (sentinel monitoring)
 down:
 	docker compose down
 
+example-build:    ## Build the service images (nginx, sample web app, PostgreSQL, Redis)
+	cd $(EXAMPLE) && docker compose build
 example-up:       ## Build and start the full-stack example (nginx, web, PostgreSQL, Redis)
 	cd $(EXAMPLE) && docker compose up -d --build
 example-down:
@@ -43,6 +45,9 @@ test-enforce:     ## Check that the enforcer blocks, allows and notifies as poli
 test-enforce-host: ## The same with the enforcer as a host service (needs systemd and sudo; installs, then removes it)
 	NO_BUILD=1 ENFORCE=host tests/enforce/run.sh
 
+test-k8s:         ## Deploy k8s/ to a new kind cluster and test it (needs kind, kubectl and `make build example-build`)
+	tests/k8s/run.sh
+
 test-unit:        ## Unit tests of sentinel
 	docker run --rm -v "$(CURDIR)/os/sentinel/src":/src:ro -w /src golang:1.27-trixie go test ./...
 
@@ -69,3 +74,9 @@ policy:           ## Recompile policy.yaml files after editing them, and reload 
 policy-check:     ## Validate every policy.yaml and sample policy (needs the sentinel image: make build)
 	docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) \
 	  policy check /src/services /src/os/sentinel $(addprefix /src/,$(wildcard policies/examples/*.yaml))
+
+K8S_POLICY = docker run --rm --network none -v "$(CURDIR)":/src:ro $(REGISTRY)/sentinel:$(TAG) policy k8s -root /src -manifests /src/k8s/base /src/services
+k8s-policy:       ## Regenerate the NetworkPolicies in k8s/base after editing a policy.yaml or a workload
+	$(K8S_POLICY) > k8s/base/.network-policies.tmp && mv k8s/base/.network-policies.tmp k8s/base/network-policies.yaml || { rm -f k8s/base/.network-policies.tmp; exit 1; }
+k8s-check:        ## Fail if the NetworkPolicies do not match, or a workload leaves its policy.yaml
+	$(K8S_POLICY) | diff -u k8s/base/network-policies.yaml - && echo "k8s/base matches services/*/policy.yaml"
