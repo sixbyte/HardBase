@@ -96,7 +96,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 - Code, comments and docs in English; update `README.ja.md` when you change `README.md`.
 - After editing `os/sentinel/bpf/enforce.bpf.c`: `make bpf` and commit `src/enforce.o`; CI compares the two (`make bpf-check`).
 - Images: use the tag that keeps getting fixes without breaking data: a release channel for stateless software (`nginx:stable-trixie`), the major version for data stores (`postgres:17-trixie`, `redis:8-trixie`). Never `latest`. Pin Actions by version. Renovate proposes major updates.
-- Release: only when asked, push a tag `X.Y.Z` (no `v`) on main; `images.yml` publishes the images and the GitHub Release. Never move a version tag.
+- Release: only when asked. Set `newTag` in both `k8s/overlays/*ghcr` to the new version and merge it, then push a tag `X.Y.Z` (no `v`) on main; `images.yml` publishes the images and the GitHub Release. Never move a version tag.
 - Never commit `.env` or anything under `compose/secrets/`.
 
 ## Common failures

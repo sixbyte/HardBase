@@ -18,7 +18,7 @@ what protects a pod is the image, its settings, and the network plugin.
 ## Deploy
 
 ```sh
-kubectl apply -k k8s/overlays/ghcr     # published images, pinned to a commit
+kubectl apply -k k8s/overlays/ghcr     # published images, pinned to a version
 k8s/create-secrets.sh                  # generates the passwords; the db and redis pods wait for them
 kubectl -n hardbase rollout status statefulset/db
 kubectl -n hardbase port-forward service/nginx 8080:8080   # then open http://127.0.0.1:8080/
@@ -118,7 +118,7 @@ A blocked program, file write, connection or port fails with "Operation not perm
   (pinned in `/sys/fs/bpf` of the node), so that running containers stay protected while it is updated or after a crash. Deleting the DaemonSet alone leaves them in force until the node restarts.
 - **A container that starts while no enforcer runs on its node is not covered** until the enforcer is back, for example during an update of the monitoring. NetworkPolicies apply all the time.
 - **All nodes switch together.** To try one node first, give the DaemonSet a `nodeSelector` in your own overlay.
-- Blocking needs the images of commit `bb7f9f2` or later. Older enforcers refuse to start in this mode.
+- Blocking needs version 1.1.0 or later. Older enforcers refuse to start in this mode.
 
 ## Add a service
 
