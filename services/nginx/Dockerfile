@@ -1,10 +1,16 @@
 # syntax=docker/dockerfile:1.7
 # Web server / reverse proxy example: moves only what nginx needs at runtime from the official image onto the minimal OS.
 # Named contexts: base = base-glibc image, tools = os/tools
-ARG NGINX_IMAGE=nginx:1.30-trixie
+# `stable` follows the current stable branch. A fixed branch (1.29) stops getting fixes when the next one starts.
+ARG NGINX_IMAGE=nginx:stable-trixie
 
 # 1) build: a regular image with a shell and apt. Install anything you need here
 FROM ${NGINX_IMAGE} AS build
+# Take the latest Debian (and upstream apt) fixes on every build, even when the official image lags behind.
+# APT_UPGRADE=0: for builds without apt access; uses the packages already in the official image.
+ARG APT_UPGRADE=1
+RUN if [ "$APT_UPGRADE" = "1" ]; then \
+      apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*; fi
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
 COPY --from=tools record-component.sh /usr/local/bin/record-component.sh
 RUN collect.sh /rootfs /usr/sbin/nginx /etc/nginx/mime.types \

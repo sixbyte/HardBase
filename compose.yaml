@@ -162,6 +162,7 @@ services:
   #   image: ${REGISTRY:-hardbase}/nginx:${TAG:-dev}
   #   build:
   #     context: ./services/nginx
+  #     args: { APT_UPGRADE: "${APT_UPGRADE:-1}" }
   #     additional_contexts:
   #       <<: *contexts
   #       base: service:base-glibc
@@ -191,6 +192,7 @@ services:
   #   image: ${REGISTRY:-hardbase}/postgres:${TAG:-dev}
   #   build:
   #     context: ./services/postgres
+  #     args: { APT_UPGRADE: "${APT_UPGRADE:-1}" }
   #     additional_contexts:
   #       <<: *contexts
   #       base: service:base-glibc
@@ -238,6 +240,7 @@ services:
   #   image: ${REGISTRY:-hardbase}/redis:${TAG:-dev}
   #   build:
   #     context: ./services/redis
+  #     args: { APT_UPGRADE: "${APT_UPGRADE:-1}" }
   #     additional_contexts:
   #       <<: *contexts
   #       base: service:base-glibc

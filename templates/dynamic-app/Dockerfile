@@ -3,11 +3,16 @@
 # services/nginx, services/postgres and services/redis are built this way; use them as references.
 # Copy to services/<name>/Dockerfile and fill in every TODO.
 # Named contexts: base = base-glibc image, tools = os/tools
-# TODO: an official image (e.g. nginx:1.30-trixie) or plain Debian
+# TODO: an official image (e.g. nginx:stable-trixie; prefer a tag that keeps getting fixes) or plain Debian
 ARG SRC_IMAGE=debian:trixie-slim
 
 # 1) build: apt install or compile freely, then gather what is needed into /rootfs with collect.sh
 FROM ${SRC_IMAGE} AS build
+# Take the latest Debian (and upstream apt) fixes on every build, even when the official image lags behind.
+# APT_UPGRADE=0: for builds without apt access; uses the packages already in the official image.
+ARG APT_UPGRADE=1
+RUN if [ "$APT_UPGRADE" = "1" ]; then \
+      apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && rm -rf /var/lib/apt/lists/*; fi
 COPY --from=tools collect.sh /usr/local/bin/collect.sh
 # TODO: apt-get install -y --no-install-recommends <packages>, if needed
 # TODO: list executables plus config / data files (their .so dependencies are copied automatically)

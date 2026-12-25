@@ -459,9 +459,27 @@ make example-status                                 # フルスタックのサ�
 
 `status` は読み取りだけを行います。`docker compose exec` での実行は exec 検知ではなく `audit.status_viewed`（info）として記録されるので、状況を閲覧したこと自体も SIEM で追えます。docker-socket-proxy のようなサードパーティのイメージは基本的なチェックのみで表示され、`root` ユーザーと Docker ソケットは想定どおりのため `WARN` と表示されます。
 
+## 最新の状態を保つ
+
+nginx・Redis・PostgreSQL の本体はリポジトリに含まれていません。ビルドのたびに公式イメージから取り込み、Debian の最新の修正を適用します。そのため、更新は再ビルドするだけで済みます。
+
+| | 追従する範囲 | 新しいメジャーバージョンが出たとき |
+| --- | --- | --- |
+| nginx | 現在の安定版（`nginx:stable-trixie`） | 自動で切り替わる |
+| Redis | 8系の最新（`redis:8-trixie`） | そのまま。Renovate が更新 PR を作成 |
+| PostgreSQL | 17系の最新（`postgres:17-trixie`） | そのまま。データの移行が必要 |
+
+CI は毎週再ビルドして公開します。手元のビルドを更新するときは、キャッシュを使わずにビルドします。
+
+```sh
+docker compose build --pull --no-cache && docker compose up -d
+```
+
+稼働中のコンテナは、入れ替えるまで古いバージョンのままです。毎日のスキャンは引き続き必要です。ビルド後に見つかった脆弱性と、再ビルドでは直らない脆弱性を検出します。同じソースでもビルドの時期によってバージョンが変わるため、本番では公開済みイメージを git SHA で固定してください。
+
 ## deb.debian.org に接続できない環境でのビルド
 
-最小OSイメージは、ビルドのたびに `apt-get upgrade` でセキュリティ修正を取り込みます。apt に接続できない環境では、これを止めて、必要なパッケージが入ったビルダーイメージを指定します。
+最小OSイメージとサービスのイメージは、ビルドのたびに `apt-get upgrade` でセキュリティ修正を取り込みます。apt に接続できない環境では、これを止めて、必要なパッケージが入ったビルダーイメージを指定します。
 
 ```sh
 APT_UPGRADE=0 BUILDER_IMAGE=golang:1.27-trixie docker compose up -d
