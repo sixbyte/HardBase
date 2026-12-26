@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HardBase</title>
-<meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, see which connections Kubernetes lets through and build a policy. Dark green-black page with one orange accent.">
+<meta name="claude:search" content="Japanese website of HardBase, open-source hardened container images with built-in monitoring. Visitors compare 450 executable files with 1, try six attacker moves against three setups, follow a map of the parts, follow an attack through a Kubernetes cluster and build a policy. Dark green-black page with one orange accent.">
 <meta name="description" content="自作マイクロサービスのための、最小構成で堅牢なコンテナ用ベースOS。監視を備え、SIEMへ通知します。DockerとKubernetesに対応。nginx・PostgreSQL・Redisのサンプル付き。">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a17'/%3E%3Crect x='10' y='10' width='12' height='12' rx='3' fill='%23ff6b2c'/%3E%3C/svg%3E">
@@ -67,21 +67,23 @@
   <div class="head"><h2>全体の構成</h2>
   <p>リポジトリに付属するサンプルを、Docker Composeで動かしたときの構成です。Webアプリの位置に、自作のサービスを置けます。経路を選んで、流れを追ってみてください。enforcerがコンテナを監視します。</p></div>
   <div class="map">
-    <div><div class="seg" id="flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="attack">遮断された攻撃</button><button type="button" data-f="exec">docker execの実行</button></div></div>
+    <div><div class="seg" id="map-flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="attack">遮断された攻撃</button><button type="button" data-f="exec">docker execの実行</button></div></div>
     <div id="map"></div>
-    <ol class="steps" id="steps"></ol>
+    <ol class="steps" id="map-steps"></ol>
   </div>
 </section>
 
 <section class="band deep" id="kubernetes">
   <div class="head"><h2>同じイメージが、Kubernetesでも動く</h2>
-  <p><code>policy.yaml</code>からNetworkPolicyを生成するため、各Podが接続できるのは、ポリシーに書いたサービスだけです。接続元を選ぶと、どの通信が通るかがわかります。</p></div>
-  <div class="net">
-    <div><h3>接続元</h3><div class="seg" id="from" role="group" aria-label="接続元"></div></div>
-    <div class="wires" id="wires" aria-live="polite"></div>
+  <p>ノードはサーバ1台、Podはその上で動く単位です。この構成では1つのPodに1つのサービスが入り、Docker Composeのサービスに当たります。監視用のPodは各ノードに1つずつ置かれ、その中でenforcerとsentinelが動きます。nginxが攻撃されたときの流れを追ってみてください。</p></div>
+  <div class="map">
+    <div><div class="seg" id="kmap-flows" role="group" aria-label="経路"><button type="button" data-f="request">通常のリクエスト</button><button type="button" data-f="report">攻撃：通知だけ（既定）</button><button type="button" data-f="block">攻撃：遮断を有効にした場合</button></div></div>
+    <div id="kmap"></div>
+    <ol class="steps" id="kmap-steps"></ol>
   </div>
-  <p class="small">サンプル構成のルールです。PostgreSQLとRedisから逆向きに接続する3通りを除き、CIがKubernetesのテスト用クラスタで実際に試しています。NetworkPolicyに対応したネットワークプラグインが必要です。図では省いていますが、nginxとWebアプリにはDNSの名前解決も許可しています。</p>
+  <p class="small">ノード2台の例です。どのPodがどのノードで動くかは、Kubernetesが決めます。テストは1ノードのクラスタで行っており、複数ノードでの監視と遮断は未検証です。NetworkPolicyには、対応したネットワークプラグインが必要です。図では省いていますが、nginxとWebアプリにはDNSの名前解決も許可しています。</p>
   <div class="facts">
+    <div><h3>接続先は、書いたものだけ</h3><p><code>policy.yaml</code>からNetworkPolicyを生成します。データベースからはどこにも接続できず、データベースに接続できるのもWebアプリだけです。</p></div>
     <div><h3>弱い設定のPodは拒否</h3><p>rootで動くPod、ルートファイルシステムに書き込めるPod、サービスアカウントのトークンを持つPodを、APIサーバが拒否します。</p></div>
     <div><h3>監視用のPodを各ノードに1つ</h3><p>コンテナの起動と停止、弱い設定、ポリシーにない動作を、syslogやSIEMへ通知します。</p></div>
     <div><h3>遮断は1行で有効に</h3><p>既定では通知だけを行います。遮断用のコンポーネントを加えると、ポリシーにない動作をカーネルが拒否します。</p></div>

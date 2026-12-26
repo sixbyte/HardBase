@@ -117,27 +117,51 @@ if (sim) {
   show(4, 2);
 }
 
-/* ---- Map of the example: one set of nodes and edges, two layouts ---- */
-const map = $('#map');
-if (map) {
+/* ---- Maps: one set of nodes and edges, two layouts (wide, tall), and flows that light up a part of them ---- */
+const small = matchMedia('(max-width: 720px)');
+const diagram = (id, label, names, wide, tall, flows, flow) => {
+  const box = $('#' + id), seg = $(`#${id}-flows`);
+  const draw = () => {
+    const L = small.matches ? tall : wide, f = flows[flow];
+    const node = id => { const [x, y, w = L.w] = L.at[id], [a, b] = id === 'client' && f.bad ? [t('Attacker', '攻撃者'), ''] : names[id];
+      return `<g class="n ${f.bad === id ? 'bad' : f.on.includes(id) ? 'on' : ''}"><rect x="${x - w / 2}" y="${y - L.h / 2}" width="${w}" height="${L.h}" rx="8"/><text x="${x}" y="${y + (b ? -2 : 6)}"${L === tall ? ' style="font-size:14px"' : ''}>${a}</text>${b ? `<text class="s" x="${x}" y="${y + 17}">${b}</text>` : ''}</g>`; };
+    const ids = Object.keys(L.e).sort((a, b) => f.e.includes(a) - f.e.includes(b));
+    box.innerHTML = `<svg viewBox="${L.box}" role="img" aria-label="${label}">` +
+      L.areas.map(([c, x, y, w, h]) => `<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>`).join('') +
+      ids.map(k => `<path class="${f.e.includes(k) ? 'on' : ''}" d="${L.e[k]}"/>`).join('') +
+      L.text.map(([c, x, y, s]) => `<text class="${c}" x="${x}" y="${y}">${s}</text>`).join('') +
+      Object.keys(names).map(node).join('') +
+      (f.x ? `<g transform="translate(${L.x[f.x]})"><circle r="15" fill="#ff6b2c"/><path class="x" style="stroke:#111a17;stroke-width:4" d="M-6-6L6 6M6-6L-6 6"/></g>` : '') + '</svg>';
+    $(`#${id}-steps`).innerHTML = f.s.map(s => `<li>${s}</li>`).join('');
+    press($$('button', seg), $(`[data-f=${flow}]`, seg));
+  };
+  seg.onclick = e => { const b = e.target.closest('button'); if (b) { flow = b.dataset.f; draw(); } };
+  small.addEventListener('change', draw);
+  draw();
+};
+
+/* ---- The example with Docker Compose ---- */
+if ($('#map')) {
   const names = {
     client: [t('Client', '利用者'), ''], nginx: ['nginx', 'base-glibc'], web: [t('Web app', 'Webアプリ'), 'base-static'], db: ['PostgreSQL', 'base-glibc'], redis: ['Redis', 'base-glibc'],
     kernel: [t('Kernel checks', 'カーネルの検査'), t('policies of all four services', '4つのサービスのポリシー')], docker: ['Docker Engine', ''], enforcer: ['enforcer', t('reads Docker', 'Dockerを読む')], sentinel: ['sentinel', t('sends logs', 'ログを送る')], siem: ['syslog / SIEM', ''] };
   const watched = t('Monitored: all four services', '監視対象：4つのサービスすべて');
   const wide = { box: '0 -28 1240 536', w: 132, h: 58,
     at: { client: [80, 130], nginx: [345, 130], web: [590, 130], db: [800, 85], redis: [950, 185], kernel: [648, 325, 738], docker: [345, 470], enforcer: [590, 470], sentinel: [835, 470], siem: [1155, 470, 150] },
-    watch: [214, -20, 828, 286], zones: [[240, 42, 440, 200, 'frontend', 256, 230], [500, 28, 530, 226, t('backend: no way out', 'backend：外部へ出られない'), 762, 242]],
-    e: { cn: 'M146 130H279', nw: 'M411 130H524', wd: 'M656 122L734 96', wr: 'M656 142L884 180', nk: 'M345 159V296', wk: 'M590 159V296', dk: 'M750 114V296', rk: 'M985 214V296', ke: 'M590 354V441', de: 'M411 470H524', es: 'M656 470H769', sm: 'M901 470H1080' }, x: [345, 281] };
+    areas: [['watch', 214, -20, 828, 286], ['zone', 240, 42, 440, 200], ['zone', 500, 28, 530, 226]],
+    text: [['wt', 230, 6, watched], ['zt', 256, 230, 'frontend'], ['zt', 762, 242, t('backend: no way out', 'backend：外部へ出られない')]],
+    e: { cn: 'M146 130H279', nw: 'M411 130H524', wd: 'M656 122L734 96', wr: 'M656 142L884 180', nk: 'M345 159V296', wk: 'M590 159V296', dk: 'M750 114V296', rk: 'M985 214V296', ke: 'M590 354V441', de: 'M411 470H524', es: 'M656 470H769', sm: 'M901 470H1080' }, x: { kernel: [345, 281] } };
   const tall = { box: '0 -44 380 726', w: 104, h: 50,
     at: { client: [80, -14], nginx: [80, 132], web: [80, 236], db: [204, 332], redis: [312, 332], kernel: [190, 428, 348], docker: [72, 532], enforcer: [190, 532], sentinel: [308, 532], siem: [308, 652, 124] },
-    watch: [6, 42, 368, 336, 134], zones: [[16, 84, 144, 194, 'frontend', 92, 274], [24, 196, 344, 172, t('backend: no way out', 'backend：外部へ出られない'), 178, 218]],
-    e: { cn: 'M80 11V107', nw: 'M80 157V211', wd: 'M132 236H204V307', wr: 'M132 230H312V307', nk: 'M28 132H20V403', wk: 'M80 261V403', dk: 'M204 357V403', rk: 'M312 357V403', ke: 'M190 453V507', de: 'M124 532H138', es: 'M242 532H256', sm: 'M308 557V627' }, x: [20, 390] };
+    areas: [['watch', 6, 42, 368, 336], ['zone', 16, 84, 144, 194], ['zone', 24, 196, 344, 172]],
+    text: [['wt', 140, 68, watched], ['zt', 92, 274, 'frontend'], ['zt', 178, 218, t('backend: no way out', 'backend：外部へ出られない')]],
+    e: { cn: 'M80 11V107', nw: 'M80 157V211', wd: 'M132 236H204V307', wr: 'M132 230H312V307', nk: 'M28 132H20V403', wk: 'M80 261V403', dk: 'M204 357V403', rk: 'M312 357V403', ke: 'M190 453V507', de: 'M124 532H138', es: 'M242 532H256', sm: 'M308 557V627' }, x: { kernel: [20, 390] } };
   const flows = {
     request: { on: ['client', 'nginx', 'web', 'db', 'redis'], e: ['cn', 'nw', 'wd', 'wr'], s: [
       t('A request reaches nginx, the only service with a published port.', 'リクエストを受けるのは、ポートを公開しているnginxだけです。'),
       t('nginx may connect to the web app, and to nothing else.', 'nginxが接続できるのはWebアプリだけです。'),
       t('The web app may use PostgreSQL and Redis. Both sit on a network without a route to the internet.', 'WebアプリはPostgreSQLとRedisを使えます。どちらも外部への経路がないネットワークにあります。')] },
-    attack: { on: ['client', 'kernel', 'enforcer', 'sentinel', 'siem'], bad: 'nginx', e: ['cn', 'nk', 'ke', 'es', 'sm'], x: 1, s: [
+    attack: { on: ['client', 'kernel', 'enforcer', 'sentinel', 'siem'], bad: 'nginx', e: ['cn', 'nk', 'ke', 'es', 'sm'], x: 'kernel', s: [
       t('An attacker takes over the nginx process through a bug and tries to call out.', '攻撃者がバグを突いてnginxのプロセスを乗っ取り、外部への通信を試みます。'),
       t('With ENFORCE on, the kernel compares the connection with the policy of nginx and refuses it.', 'ENFORCEを有効にすると、カーネルがnginxのポリシーと照合し、接続を拒否します。'),
       t('The enforcer passes the attempt to sentinel, which sends it to your SIEM.', 'enforcerが試みをsentinelへ渡し、sentinelがSIEMへ送ります。')] },
@@ -145,45 +169,47 @@ if (map) {
       t('Someone with access to the server runs docker exec on a container. It fails, because there is no shell.', 'サーバに入った誰かがdocker execを実行します。シェルがないため失敗します。'),
       t('The enforcer reads the event from Docker. It holds the Docker socket and accepts no connection.', 'enforcerがDockerからイベントを読み取ります。Dockerソケットを持つため、接続は一切受け付けません。'),
       t('sentinel reports it as high severity. This works in every mode, without ENFORCE or Falco.', 'sentinelが重要度highで通知します。ENFORCEやFalcoがなくても働きます。')] } };
-  let flow = 'attack';
-  const small = matchMedia('(max-width: 720px)');
-  const draw = () => {
-    const L = small.matches ? tall : wide, f = flows[flow];
-    const node = id => { const [x, y, w = L.w] = L.at[id], [a, b] = id === 'client' && f.bad ? [t('Attacker', '攻撃者'), ''] : names[id];
-      return `<g class="n ${f.bad === id ? 'bad' : f.on.includes(id) ? 'on' : ''}"><rect x="${x - w / 2}" y="${y - L.h / 2}" width="${w}" height="${L.h}" rx="8"/><text x="${x}" y="${y + (b ? -2 : 6)}"${L === tall ? ' style="font-size:14px"' : ''}>${a}</text>${b ? `<text class="s" x="${x}" y="${y + 17}">${b}</text>` : ''}</g>`; };
-    const [wx, wy, ww, wh, wl = 16] = L.watch, ids = Object.keys(L.e).sort((a, b) => f.e.includes(a) - f.e.includes(b));
-    map.innerHTML = `<svg viewBox="${L.box}" role="img" aria-label="${t('Map of the example', 'サンプルの構成図')}"><rect class="watch" x="${wx}" y="${wy}" width="${ww}" height="${wh}" rx="14"/><text class="wt" x="${wx + wl}" y="${wy + 26}">${watched}</text>` +
-      L.zones.map(z => `<rect class="zone" x="${z[0]}" y="${z[1]}" width="${z[2]}" height="${z[3]}" rx="12"/>`).join('') +
-      ids.map(k => `<path class="${f.e.includes(k) ? 'on' : ''}" d="${L.e[k]}"/>`).join('') +
-      L.zones.map(z => `<text class="zt" x="${z[5]}" y="${z[6]}">${z[4]}</text>`).join('') +
-      Object.keys(names).map(node).join('') +
-      (f.x ? `<g transform="translate(${L.x})"><circle r="15" fill="#ff6b2c"/><path class="x" style="stroke:#111a17;stroke-width:4" d="M-6-6L6 6M6-6L-6 6"/></g>` : '') + '</svg>';
-    $('#steps').innerHTML = f.s.map(s => `<li>${s}</li>`).join('');
-    press($$('#flows button'), $(`#flows [data-f=${flow}]`));
-  };
-  $('#flows').onclick = e => { const b = e.target.closest('button'); if (b) { flow = b.dataset.f; draw(); } };
-  small.addEventListener('change', draw);
-  draw();
+  diagram('map', t('Map of the example with Docker Compose', 'Docker Composeでのサンプルの構成図'), names, wide, tall, flows, 'attack');
 }
 
-/* ---- Kubernetes: connections that k8s/base/network-policies.yaml allows. tests/k8s/run.sh tries them ---- */
-const wires = $('#wires');
-if (wires) {
-  const internet = t('Internet', 'インターネット'), outside = t('Another namespace', 'ほかのnamespace'), webApp = t('Web app', 'Webアプリ');
-  const targets = ['nginx', webApp, 'PostgreSQL', 'Redis', internet];
-  const from = { nginx: [webApp], [webApp]: ['PostgreSQL', 'Redis'], PostgreSQL: [], Redis: [], [outside]: ['nginx'] };
-  const names = Object.keys(from);
-  $('#from').innerHTML = names.map(n => `<button type="button">${n}</button>`).join('');
-  const show = i => {
-    const n = names[i], open = from[n];
-    press($$('#from button'), $$('#from button')[i]);
-    // Pods in other namespaces are not HardBase pods: these policies say nothing about their way out
-    const list = targets.filter(x => x !== n && !(n === outside && x === internet));
-    const count = open.length === 1 ? t('may connect to one service', '接続できるのは1つだけ') : open.length ? t(`may connect to ${open.length} services`, `接続できるのは${open.length}つだけ`) : t('may not connect to anything', 'どこにも接続できない');
-    wires.innerHTML = `<div class="src">${n}<span>${count}</span></div><ul>` + list.map(x => `<li class="${open.includes(x) ? 'go' : ''}"><i class="w"></i><b>${x}</b><em>${open.includes(x) ? t('Gets through', '通る') : t('Refused', '拒否')}</em></li>`).join('') + '</ul>';
-  };
-  $('#from').onclick = e => { const b = e.target.closest('button'); if (b) show($$('#from button').indexOf(b)); };
-  show(0);
+/* ---- The example on Kubernetes. Which pod runs on which node is an example: the cluster decides ---- */
+if ($('#kmap')) {
+  const pod = 'Pod', check = [t('Kernel checks', 'カーネルの検査'), t('policies of the pods on this node', 'このノードのPodのポリシー')];
+  const names = {
+    client: [t('Client', '利用者'), ''], out: [t('Internet', 'インターネット'), ''], nginx: ['nginx', pod], web: [t('Web app', 'Webアプリ'), pod], db: ['PostgreSQL', pod], redis: ['Redis', pod],
+    kernel: check, enforcer: ['enforcer', t('container', 'コンテナ')], sentinel: ['sentinel', t('container', 'コンテナ')],
+    kernel2: check, enforcer2: ['enforcer', t('container', 'コンテナ')], sentinel2: ['sentinel', t('container', 'コンテナ')], siem: ['syslog / SIEM', ''] };
+  const cluster = t('Kubernetes cluster', 'Kubernetesクラスタ'), node1 = t('Node 1 = one server', 'ノード1 ＝ サーバ1台'), node2 = t('Node 2 = another server', 'ノード2 ＝ 別のサーバ'), monitor = t('Monitoring pod', '監視用のPod');
+  const wide = { box: '0 0 1240 632', w: 140, h: 58,
+    at: { client: [80, 190], out: [80, 118], nginx: [350, 190], web: [600, 190], db: [900, 190], redis: [1094, 190], kernel: [494, 300, 520], enforcer: [390, 440], sentinel: [598, 440],
+      kernel2: [997, 300, 358], enforcer2: [910, 440], sentinel2: [1084, 440], siem: [841, 594, 700] },
+    areas: [['zone', 190, 14, 1040, 506], ['watch', 214, 56, 560, 446], ['watch', 798, 56, 408, 446], ['zone', 296, 370, 396, 116], ['zone', 826, 370, 342, 116]],
+    text: [['zt', 206, 40, cluster], ['wt', 230, 84, node1], ['wt', 814, 84, node2], ['zt', 410, 396, monitor], ['zt', 930, 396, monitor], ['zt', 232, 146, 'NetworkPolicy']],
+    e: { no: 'M350 161V118H150', cn: 'M150 190H280', nw: 'M420 190H530', wd: 'M670 190H830', wr: 'M600 161V126H1094V161', nk: 'M350 219V271', wk: 'M600 219V271', dk: 'M900 219V271', rk: 'M1094 219V271',
+      ke: 'M390 329V411', es: 'M460 440H528', sm: 'M598 469V565', ke2: 'M910 329V411', es2: 'M980 440H1014', sm2: 'M1084 469V565' }, x: { kernel: [350, 254], net: [252, 118] } };
+  const tall = { box: '0 -6 380 838', w: 104, h: 50,
+    at: { client: [80, 24], out: [300, 24, 124], nginx: [80, 200], web: [276, 200], kernel: [180, 284, 304], enforcer: [88, 388], sentinel: [276, 388],
+      db: [78, 534], redis: [250, 534], kernel2: [170, 614, 288], enforcer2: [82, 714], sentinel2: [254, 714], siem: [190, 804, 360] },
+    areas: [['zone', 3, 62, 374, 698], ['watch', 14, 96, 352, 340], ['watch', 14, 456, 312, 294], ['zone', 24, 326, 312, 98], ['zone', 24, 654, 292, 88]],
+    text: [['zt', 96, 85, cluster], ['wt', 96, 120, node1], ['wt', 28, 480, node2], ['zt', 150, 348, monitor], ['zt', 140, 676, monitor], ['zt', 178, 146, 'NetworkPolicy']],
+    e: { no: 'M114 175V154H300V49', cn: 'M80 49V175', nw: 'M132 200H224', wd: 'M328 200H352V494H78V509', wr: 'M328 200H352V494H250V509', nk: 'M80 225V259', wk: 'M276 225V259', dk: 'M78 559V589', rk: 'M250 559V589',
+      ke: 'M88 309V363', es: 'M140 388H224', sm: 'M276 413V446H339V779', ke2: 'M82 639V689', es2: 'M134 714H202', sm2: 'M254 739V779' }, x: { kernel: [80, 244], net: [300, 134] } };
+  const flows = {
+    request: { on: ['client', 'nginx', 'web', 'db', 'redis'], e: ['cn', 'nw', 'wd', 'wr'], s: [
+      t('A request reaches the nginx pod through the load balancer or Ingress of your cluster.', 'リクエストは、クラスタのロードバランサやIngressを通ってnginxのPodに届きます。'),
+      t('nginx may connect to the web app, and to nothing else.', 'nginxが接続できるのはWebアプリだけです。'),
+      t('The web app may use PostgreSQL and Redis, also when they run on another node.', 'WebアプリはPostgreSQLとRedisを使えます。別のノードで動いていても同じです。')] },
+    report: { on: ['client', 'kernel', 'enforcer', 'sentinel', 'siem'], bad: 'nginx', e: ['cn', 'nk', 'no', 'ke', 'es', 'sm'], x: 'net', s: [
+      t('An attacker takes over the nginx process through a bug and tries to call out to the internet.', '攻撃者がバグを突いてnginxのプロセスを乗っ取り、インターネットへの通信を試みます。'),
+      t('The kernel of node 1 sees that the policy of nginx does not list it. By default it lets the attempt pass and tells the enforcer on the same node.', 'ノード1のカーネルが、nginxのポリシーにない通信だと判断します。既定では止めずに、同じノードのenforcerへ伝えます。'),
+      t('The NetworkPolicy refuses the connection on its way out. It covers connections only, not programs or files.', '通信は、出ていく途中でNetworkPolicyが拒否します。対象は通信だけで、プログラムの起動やファイルの書き込みは止めません。'),
+      t('The enforcer passes the attempt to sentinel in the same pod, which sends it to your SIEM.', 'enforcerが同じPodのsentinelへ渡し、sentinelがSIEMへ通知します。')] },
+    block: { on: ['client', 'kernel', 'enforcer', 'sentinel', 'siem'], bad: 'nginx', e: ['cn', 'nk', 'ke', 'es', 'sm'], x: 'kernel', s: [
+      t('An attacker takes over the nginx process through a bug and tries to call out, start a program or write a file.', '攻撃者がバグを突いてnginxのプロセスを乗っ取り、外部への通信、プログラムの起動、ファイルの書き込みを試みます。'),
+      t('The enforcer has loaded the policy of nginx into the kernel of node 1. The kernel refuses what the policy does not list, before it happens.', 'enforcerは、nginxのポリシーをノード1のカーネルに読み込ませてあります。カーネルは、ポリシーにない動作を実行前に拒否します。'),
+      t('The enforcer passes the attempt to sentinel in the same pod, which sends it to your SIEM.', 'enforcerが同じPodのsentinelへ渡し、sentinelがSIEMへ通知します。'),
+      t('Node 2 works the same way for its own pods, with its own enforcer.', 'ノード2でも、専用のenforcerが同じようにそのノードのPodを守ります。')] } };
+  diagram('kmap', t('Map of the example on Kubernetes', 'Kubernetesでのサンプルの構成図'), names, wide, tall, flows, 'block');
 }
 
 /* ---- policy.yaml: what each entry does ---- */
