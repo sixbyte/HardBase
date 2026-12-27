@@ -41,15 +41,23 @@ func TestWatchCgroups(t *testing.T) {
 	done := make(chan error)
 	go func() { done <- watchCgroups(ctx, root, func(d string) { found <- d }) }()
 	time.Sleep(100 * time.Millisecond)
+	seen := map[string]bool{} // a container may be reported twice, see watchCgroups
 	next := func(want string) {
 		t.Helper()
-		select {
-		case d := <-found:
-			if d != want {
-				t.Errorf("found %s, want %s", d, want)
+		for timeout := time.After(2 * time.Second); ; {
+			select {
+			case d := <-found:
+				if seen[d] {
+					continue
+				}
+				seen[d] = true
+				if d != want {
+					t.Errorf("found %s, want %s", d, want)
+				}
+			case <-timeout:
+				t.Errorf("%s was not seen", want)
 			}
-		case <-time.After(2 * time.Second):
-			t.Errorf("%s was not seen", want)
+			return
 		}
 	}
 	mk("system.slice", c("9"))
@@ -59,8 +67,10 @@ func TestWatchCgroups(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("end: %v", err)
 	}
-	if len(found) > 0 {
-		t.Errorf("unexpected: %s", <-found)
+	for len(found) > 0 {
+		if d := <-found; !seen[d] {
+			t.Errorf("unexpected: %s", d)
+		}
 	}
 }
 
