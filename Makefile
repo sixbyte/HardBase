@@ -6,7 +6,7 @@ OS_IMAGES      := base-static base-glibc sentinel
 EXAMPLE_IMAGES := sample-web nginx postgres redis
 export REGISTRY TAG
 
-.PHONY: build up down lint scan example-build example-up example-down example-clean smoke test-logging test-enforce test-enforce-host test-unit test-k8s k8s-policy k8s-check bpf bpf-check enforcer-install enforcer-uninstall status example-status policy policy-check
+.PHONY: build up down lint scan example-build example-up example-down example-clean smoke test-logging test-enforce test-enforce-host test-demo test-unit test-k8s k8s-policy k8s-check bpf bpf-check enforcer-install enforcer-uninstall status example-status policy policy-check
 
 build:            ## Build the minimal OS images and sentinel (incl. hardening check)
 	docker compose build
@@ -44,6 +44,9 @@ test-enforce:     ## Check that the enforcer blocks, allows and notifies as poli
 	tests/enforce/example.sh
 test-enforce-host: ## The same with the enforcer as a host service (needs systemd and sudo; installs, then removes it)
 	NO_BUILD=1 ENFORCE=host tests/enforce/run.sh
+
+test-demo:        ## Run the attack demo of the README and check that everything is blocked and reported (needs eBPF)
+	tests/demo/run.sh
 
 test-k8s:         ## Deploy k8s/ to a new kind cluster and test it (needs kind, kubectl and `make build example-build`)
 	tests/k8s/run.sh

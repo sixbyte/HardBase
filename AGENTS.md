@@ -11,6 +11,7 @@ A template for building minimal, hardened container images and running them with
 - `services/<name>/` holds one hardened service each: `Dockerfile` + `policy.yaml` (+ config files).
 - `compose.yaml` (top) runs only the OS layer. Applications are commented-out blocks there.
 - `examples/full-stack/` runs everything (nginx, web, PostgreSQL, Redis) and holds the tests.
+- `examples/attack-demo/` is the attack demo of the README: the same moves in an ordinary and a HardBase container.
 - `k8s/` runs the services on Kubernetes (Kustomize), and `k8s/monitoring` the enforcer and sentinel; it only reports until an overlay adds `k8s/components/blocking`.
 - `policies/` holds the policy format, samples and Falco rules.
 
@@ -79,6 +80,7 @@ make test-logging              # 12 OK lines, "Log output test: all passed"
 make test-unit                 # sentinel unit tests
 make test-enforce              # "Enforcement test: all passed" and "Example under enforcement: all passed" (needs a kernel that lets eBPF programs load)
 make test-enforce-host         # the same with the enforcer as a systemd service (needs sudo; installs and removes it)
+make test-demo                 # "Attack demo: all passed" (needs a kernel that lets eBPF programs load)
 make k8s-check                 # the generated files in k8s/ match every policy.yaml; if not: make k8s-policy
 make example-build test-k8s    # "Kubernetes test: all passed" (needs kind and kubectl; creates and deletes its own cluster)
 make scan                      # no fixable HIGH/CRITICAL (needs network)
@@ -125,6 +127,7 @@ Report which of these you ran and their result. If Falco cannot run in your envi
 | Policy format, UDP/DNS handling | `policies/README.md` |
 | Base image choice, build stages, production flow, diagrams | `README.md` |
 | Website (home page, manual) | `site/`; Japanese pages in `site/ja/`. Change both languages together, and when commands, defaults or measured numbers change |
+| Attack demo with blocking on (README recording `docs/assets/attack-demo.gif`; record it again when the output changes) | `examples/attack-demo/`; test in `tests/demo/` |
 | Detection demonstration (RCE), captured logs, eBPF note | `docs/detection-demo.md` (ja: `docs/detection-demo.ja.md`) |
 | Detection rules shared by all images | `policies/falco/hardbase_rules.yaml` |
 | Rule generator and `status` | `os/sentinel/src/policy.go`, `status.go` |
