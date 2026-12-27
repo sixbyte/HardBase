@@ -1,0 +1,7 @@
+# Merged into the top compose.yaml by compose.yaml here: adds the policy of the demo app.
+# Paths are relative to the repository root.
+services:
+  policy:
+    command: ["policy", "compile", "-root", "/src", "-o", "/etc/hardbase/policies", "/src/services", "/src/os/sentinel", "/src/attack-demo"]
+    volumes:
+      - ./examples/attack-demo/policy.yaml:/src/attack-demo/policy.yaml:ro

@@ -1,0 +1,22 @@
+# Temporary: records the attack demo for the README on a kernel that lets the enforcer work.
+name: record-demo
+on:
+  push:
+    branches: ["claude/project-thread-31hixl"]
+permissions: { contents: read }
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: The README steps, timed on a machine without any image
+        run: |
+          uname -r; nproc; docker images; docker compose version
+          cd examples/attack-demo && export ENFORCE=container
+          time docker compose up -d --build
+      - run: python3 .github/record.py /tmp/demo.cast
+      - run: cd examples/attack-demo && docker compose down -v
+      - run: tests/demo/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: cast, path: /tmp/demo.cast }
