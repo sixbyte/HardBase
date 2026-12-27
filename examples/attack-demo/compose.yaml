@@ -1,0 +1,64 @@
+# HardBase attack demo: the same break-in, in an ordinary container and in a HardBase container.
+#
+#   export ENFORCE=container                # blocking is off by default
+#   docker compose up -d --build            # builds everything, starts the monitoring
+#   docker compose run --rm ordinary        # the attack in an ordinary container
+#   docker compose run --rm hardbase        # the same attack in a HardBase container
+#   docker compose logs sentinel | grep -o 'Blocked in [^"]*'
+#   docker compose down -v
+#
+# The "attack" is a program that makes the usual moves after a break-in from inside its own
+# process (src/main.go). It is harmless, holds no exploit and stays on this machine.
+name: demo
+
+include:
+  - path: [../../compose.yaml, ./compose.policy.yaml]
+
+services:
+  # The attacker's server. Reachable only on the network of this demo.
+  attacker:
+    image: attack-demo/ordinary:dev
+    build:
+      context: .
+      target: ordinary
+      additional_contexts: &contexts
+        tools: ../../os/tools
+        base: service:base-static
+    command: ["attacker"]
+    networks: [demo]
+
+  # Build only, so that `docker compose run` below starts at once instead of building again
+  hardbase-image:
+    image: hardbase/attack-demo:dev
+    build:
+      context: .
+      target: hardbase
+      additional_contexts: *contexts
+    scale: 0
+
+  # An ordinary container: Debian image, Docker's default settings
+  ordinary:
+    image: attack-demo/ordinary:dev
+    pull_policy: never
+    environment: &secret { DB_PASSWORD: demo-only-secret }
+    networks: [demo]
+    scale: 0   # started with `docker compose run`
+
+  # HardBase image and the settings every HardBase service gets
+  hardbase:
+    image: hardbase/attack-demo:dev
+    pull_policy: never
+    environment: { <<: *secret, EXPECT_BLOCKED: "1" }
+    networks: [demo]
+    scale: 0   # started with `docker compose run`
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 128m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+
+networks:
+  demo:
+    internal: true   # nothing leaves this machine

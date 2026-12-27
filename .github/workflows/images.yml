@@ -44,6 +44,7 @@ jobs:
       - run: make test-logging
       - run: make example-clean
       - run: make test-enforce
+      - run: make test-demo
       # The fallback for kernels that were not booted with the BPF LSM (e.g. Ubuntu defaults)
       - run: ENFORCE=container ENFORCE_HOOKS=fmod_ret NO_BUILD=1 tests/enforce/run.sh
       # The enforcer as a systemd service on the host

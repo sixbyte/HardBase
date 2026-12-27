@@ -50,6 +50,7 @@ func cgroupNames(dir string) (id, uid string) {
 }
 
 // watchCgroups calls found for every container cgroup created below the pods' cgroup, until ctx ends.
+// It may report one twice: created between the watch on its parent and the look into it, it is found by both.
 func watchCgroups(ctx context.Context, root string, found func(dir string)) error {
 	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
 	if err != nil {

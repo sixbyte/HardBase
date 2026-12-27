@@ -1,0 +1,12 @@
+# Security policy of the demo app: it may run itself and write to /tmp. It serves no port and
+# calls nobody, so everything the attacker tries is outside it. Format: policies/README.md
+image: attack-demo
+description: Attack demo, an app whose process has been taken over
+executables:
+  - /app/app
+writable:
+  - /tmp
+network:
+  listen: []
+  connect: []
+  egress: []

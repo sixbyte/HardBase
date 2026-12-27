@@ -2,6 +2,9 @@
 
 [日本語](detection-demo.ja.md)
 
+> This test ran with blocking off and uses a service that is not in the repository. To see blocking
+> on, and to run a demo yourself, start with the [README](../README.md#see-it-stop-an-attack).
+
 This page shows HardBase defending a service that is **deliberately vulnerable**, and
 captures what the hardening blocks and what the monitor reports. Every log below is real output
 captured in this repository.
@@ -40,6 +43,8 @@ The payload reports the outcome of each step. Captured from the running containe
 [RAN]     write code to /tmp/x.sh           -> ok
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied
 ```
+
+![An RCE payload is blocked at every step inside a HardBase container](assets/detection-proof.png)
 
 | Attacker step | Result | Why |
 | --- | --- | --- |

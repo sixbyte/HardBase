@@ -2,6 +2,9 @@
 
 [English](detection-demo.md)
 
+> このテストは遮断を有効にせずに行ったもので、使ったサービスはリポジトリに含まれません。遮断を有効にした様子と、
+> 手元で試せるデモは [README](../README.ja.md#攻撃を止める様子を見る) にあります。
+
 このページでは、**わざと脆弱にした**サービスを HardBase が守る様子を示し、硬化が何を止め、監視側が
 何を報告するかを取得します。以下のログはすべて、本リポジトリで実際に取得した出力です。
 
@@ -37,6 +40,8 @@ capabilities 全削除、`no-new-privileges`、`/tmp` は `noexec,nosuid,nodev` 
 [RAN]     write code to /tmp/x.sh           -> ok
 [BLOCKED] exec /tmp/x.sh                     -> fork/exec /tmp/x.sh: permission denied
 ```
+
+![HardBase コンテナ内で RCE ペイロードが各段階で止められる様子](assets/detection-proof.png)
 
 | 攻撃者の手順 | 結果 | 理由 |
 | --- | --- | --- |
